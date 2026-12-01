@@ -1,360 +1,592 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B0D10"
-    android:fillViewport="true">
+    android:background="#0A0D12">
 
-    <LinearLayout
+    <!-- ========================================================= -->
+    <!-- ÉCRAN 1 : AUTHENTIFICATION DÉDIÉE (CONNEXION/INSCRIPTION) -->
+    <!-- ========================================================= -->
+    <ScrollView
+        android:id="@+id/screenAuth"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="16dp">
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:visibility="visible">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="AfreeMax"
-            android:textColor="#34D399"
-            android:textSize="26sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="v1.7 · IA Vision Play-Button + Licence Sécurisée"
-            android:textColor="#A1A1AA"
-            android:textSize="13sp" />
-
-        <!-- Account & License Gate Card -->
         <LinearLayout
-            android:id="@+id/cardAuthGate"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:background="#12161D"
+            android:gravity="center"
             android:orientation="vertical"
-            android:padding="14dp">
+            android:padding="24dp">
+
+            <ImageView
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:contentDescription="Logo AfreeMax"
+                android:src="@drawable/ic_launcher" />
 
             <TextView
-                android:id="@+id/tvAuthStatusBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Compte : non connecté"
-                android:textColor="#FBBF24"
-                android:textSize="14sp"
+                android:layout_marginTop="12dp"
+                android:text="AfreeMax"
+                android:textColor="#F4F4F5"
+                android:textSize="30sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/tvDeviceIdInfo"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="Appareil : détection..."
+                android:layout_marginTop="4dp"
+                android:text="Connexion sécurisée · 1 appareil par compte"
                 android:textColor="#94A3B8"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvAuthDeviceInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="monospace"
+                android:text="Appareil : détection..."
+                android:textColor="#64748B"
                 android:textSize="11sp" />
 
             <LinearLayout
-                android:id="@+id/llAuthFormContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="vertical">
+                android:layout_marginTop="22dp"
+                android:background="@drawable/bg_card_elevated"
+                android:orientation="vertical"
+                android:padding="18dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
+                    android:background="@drawable/bg_stat_tile"
+                    android:orientation="horizontal"
+                    android:padding="4dp">
 
                     <Button
                         android:id="@+id/btnAuthModeLogin"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="0dp"
                         android:layout_height="40dp"
-                        android:layout_marginEnd="4dp"
                         android:layout_weight="1"
                         android:text="Connexion"
                         android:textColor="#F59E0B"
-                        android:textSize="12sp" />
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btnAuthModeRegister"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="0dp"
                         android:layout_height="40dp"
-                        android:layout_marginStart="4dp"
                         android:layout_weight="1"
                         android:text="Inscription"
-                        android:textColor="#A1A1AA"
-                        android:textSize="12sp" />
+                        android:textColor="#94A3B8"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:text="Adresse e-mail"
+                    android:textColor="#CBD5E1"
+                    android:textSize="12sp" />
 
                 <EditText
                     android:id="@+id/etAuthEmail"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:hint="Adresse e-mail"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_input"
+                    android:hint="exemple@gmail.com"
                     android:inputType="textEmailAddress"
-                    android:textColor="#F4F4F5"
-                    android:textColorHint="#71717A"
+                    android:textColor="#F8FAFC"
+                    android:textColorHint="#64748B"
                     android:textSize="14sp" />
 
                 <EditText
                     android:id="@+id/etAuthFacebook"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:hint="Lien compte Facebook (https://facebook.com/...)"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_input"
+                    android:hint="Lien profil Facebook (https://facebook.com/...)"
                     android:inputType="textUri"
-                    android:textColor="#F4F4F5"
-                    android:textColorHint="#71717A"
+                    android:textColor="#F8FAFC"
+                    android:textColorHint="#64748B"
                     android:textSize="14sp"
                     android:visibility="gone" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="Mot de passe"
+                    android:textColor="#CBD5E1"
+                    android:textSize="12sp" />
 
                 <EditText
                     android:id="@+id/etAuthPassword"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:hint="Mot de passe (min. 6 caractères)"
+                    android:background="@drawable/bg_input"
+                    android:hint="Minimum 6 caractères"
                     android:inputType="textPassword"
-                    android:textColor="#F4F4F5"
-                    android:textColorHint="#71717A"
+                    android:textColor="#F8FAFC"
+                    android:textColorHint="#64748B"
                     android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/tvAuthFeedback"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_stat_tile"
+                    android:padding="10dp"
+                    android:text=""
+                    android:textColor="#FCA5A5"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
 
                 <Button
                     android:id="@+id/btnAuthSubmit"
                     android:layout_width="match_parent"
-                    android:layout_height="46dp"
-                    android:layout_marginTop="8dp"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="16dp"
                     android:backgroundTint="#F59E0B"
                     android:text="SE CONNECTER"
-                    android:textColor="#0B0D10"
-                    android:textStyle="bold" />
+                    android:textColor="#0A0D12"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="12dp" />
+
+                <Button
+                    android:id="@+id/btnAuthForgotPwd"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="6dp"
+                    android:text="Mot de passe oublié / Créer mot de passe"
+                    android:textColor="#38BDF8"
+                    android:textSize="12sp" />
             </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- ========================================================= -->
+    <!-- ÉCRAN 2 : ATTENTE DE VALIDATION / VÉRIFICATION LICENCE    -->
+    <!-- ========================================================= -->
+    <ScrollView
+        android:id="@+id/screenGate"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp">
 
             <TextView
-                android:id="@+id/tvAuthFeedback"
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text=""
-                android:textColor="#FCA5A5"
-                android:textSize="12sp"
-                android:visibility="gone" />
+                android:text="AfreeMax"
+                android:textColor="#34D399"
+                android:textSize="26sp"
+                android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:orientation="horizontal">
+                android:layout_marginTop="20dp"
+                android:background="@drawable/bg_card_elevated"
+                android:orientation="vertical"
+                android:padding="20dp">
+
+                <TextView
+                    android:id="@+id/tvGateTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Validation en cours"
+                    android:textColor="#FBBF24"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvGateEmail"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:fontFamily="monospace"
+                    android:text=""
+                    android:textColor="#E2E8F0"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvGateSubtitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:lineSpacingExtra="3dp"
+                    android:text="Votre compte attend la validation de l'administrateur."
+                    android:textColor="#94A3B8"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvGateDeviceInfo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:fontFamily="monospace"
+                    android:text=""
+                    android:textColor="#64748B"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvGateNote"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_stat_tile"
+                    android:padding="10dp"
+                    android:text=""
+                    android:textColor="#FDE68A"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <EditText
+                    android:id="@+id/etGateFacebook"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_input"
+                    android:hint="Lien profil Facebook (https://facebook.com/...)"
+                    android:inputType="textUri"
+                    android:textColor="#F8FAFC"
+                    android:textColorHint="#64748B"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btnGateSubmitFb"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="12dp"
+                    android:backgroundTint="#38BDF8"
+                    android:text="ENVOYER LIEN FACEBOOK"
+                    android:textColor="#06281E"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    app:cornerRadius="12dp" />
 
                 <Button
                     android:id="@+id/btnAuthVerifyRefresh"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:layout_weight="1"
-                    android:text="Actualiser statut"
-                    android:textColor="#34D399"
-                    android:textSize="12sp"
-                    android:visibility="gone" />
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="16dp"
+                    android:backgroundTint="#10B981"
+                    android:text="ACTUALISER MON STATUT"
+                    android:textColor="#06281E"
+                    android:textStyle="bold"
+                    app:cornerRadius="12dp" />
 
                 <Button
                     android:id="@+id/btnAuthResendEmail"
                     style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:text="Renvoyer le mail de confirmation"
+                    android:textColor="#38BDF8"
+                    android:textSize="13sp"
+                    android:visibility="gone"
+                    app:cornerRadius="12dp" />
+
+                <Button
+                    android:id="@+id/btnGateLogout"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:text="Changer de compte / Déconnexion"
+                    android:textColor="#94A3B8"
+                    android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+
+    <!-- ========================================================= -->
+    <!-- ÉCRAN 3 : INTÉRIEUR DE L'APPLI (TABLEAU DE BORD COMPLET)  -->
+    <!-- ========================================================= -->
+    <ScrollView
+        android:id="@+id/screenDashboard"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <!-- Compact Top Bar -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="4dp"
                     android:layout_weight="1"
-                    android:text="Renvoyer mail"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="AfreeMax"
+                        android:textColor="#34D399"
+                        android:textSize="24sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvDashAccountInfo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="v1.8 · IA Vision Autonome"
+                        android:textColor="#94A3B8"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnDashRefresh"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="6dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="12dp"
+                    android:text="Sync"
                     android:textColor="#38BDF8"
                     android:textSize="12sp"
-                    android:visibility="gone" />
+                    app:cornerRadius="10dp" />
 
                 <Button
                     android:id="@+id/btnAuthLogout"
                     style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:text="Déconnexion"
-                    android:textColor="#A1A1AA"
+                    android:layout_height="38dp"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="12dp"
+                    android:text="Quitter"
+                    android:textColor="#FCA5A5"
                     android:textSize="12sp"
-                    android:visibility="gone" />
+                    app:cornerRadius="10dp" />
             </LinearLayout>
-        </LinearLayout>
 
-        <!-- Status Card -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:background="#12161D"
-            android:orientation="vertical"
-            android:padding="14dp">
-
-            <TextView
-                android:id="@+id/tvAccessStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Accessibilité : inactive"
-                android:textColor="#FBBF24"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvVpnStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="Bloqueur médias VPN : arrêté"
-                android:textColor="#A1A1AA"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/tvTargetPackage"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="Appli cible : com.arround.afree"
-                android:textColor="#D4D4D8"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/tvDeviceProfile"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="Calibration : détection marque &amp; DPI..."
-                android:textColor="#38BDF8"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/tvAiVision"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:text="IA Vision : En veille"
-                android:textColor="#A78BFA"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/tvBotState"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="État : Arrêté"
-                android:textColor="#E4E4E7"
-                android:textSize="13sp" />
-
+            <!-- Status & KPI Stats Card -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal"
-                android:weightSum="4">
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:id="@+id/tvAccessStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Accessibilité : inactive"
+                    android:textColor="#FBBF24"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvVpnStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Bloqueur médias VPN : arrêté"
+                    android:textColor="#94A3B8"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvTargetPackage"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Appli cible : com.arround.afree"
+                    android:textColor="#CBD5E1"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvDeviceProfile"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="Calibration : détection marque &amp; DPI..."
+                    android:textColor="#38BDF8"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvAiVision"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:text="IA Vision : En veille"
+                    android:textColor="#A78BFA"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/tvBotState"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="État : Arrêté"
+                    android:textColor="#F8FAFC"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
 
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:orientation="vertical">
+                    android:layout_marginTop="14dp"
+                    android:orientation="horizontal"
+                    android:weightSum="4">
 
-                    <TextView
-                        android:id="@+id/tvLikesCount"
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:text="0"
-                        android:textColor="#F59E0B"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_stat_tile"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:paddingVertical="10dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                        <TextView
+                            android:id="@+id/tvLikesCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="0"
+                            android:textColor="#F59E0B"
+                            android:textSize="20sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Likés"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:text="Likés"
-                        android:textColor="#A1A1AA"
-                        android:textSize="11sp" />
-                </LinearLayout>
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_stat_tile"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:paddingVertical="10dp">
 
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:orientation="vertical">
+                        <TextView
+                            android:id="@+id/tvSkippedCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="0"
+                            android:textColor="#38BDF8"
+                            android:textSize="20sp"
+                            android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/tvSkippedCount"
-                        android:layout_width="wrap_content"
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Déjà likés"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:text="0"
-                        android:textColor="#38BDF8"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
+                        android:layout_marginHorizontal="3dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_stat_tile"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:paddingVertical="10dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                        <TextView
+                            android:id="@+id/tvVideosCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="0"
+                            android:textColor="#E2E8F0"
+                            android:textSize="20sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Profils"
+                            android:textColor="#94A3B8"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:text="Déjà likés"
-                        android:textColor="#A1A1AA"
-                        android:textSize="11sp" />
-                </LinearLayout>
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_stat_tile"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:paddingVertical="10dp">
 
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:orientation="vertical">
+                        <TextView
+                            android:id="@+id/tvBlockedCount"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:text="0"
+                            android:textColor="#34D399"
+                            android:textSize="20sp"
+                            android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/tvVideosCount"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="0"
-                        android:textColor="#E4E4E7"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Profils"
-                        android:textColor="#A1A1AA"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:gravity="center"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/tvBlockedCount"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="0"
-                        android:textColor="#34D399"
-                        android:textSize="20sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Médias coupés"
-                        android:textColor="#A1A1AA"
-                        android:textSize="11sp" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Médias coupés"
+                            android:textColor="#94A3B8"
+                            android:textSize="10sp" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
-        </LinearLayout>
 
         <!-- Primary Controls -->
         <Button
@@ -428,7 +660,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="#12161D"
+            android:background="@drawable/bg_card"
             android:padding="12dp">
 
             <RadioButton
@@ -468,9 +700,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:background="#12161D"
+            android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="12dp">
+            android:padding="14dp">
 
             <com.google.android.material.switchmaterial.SwitchMaterial
                 android:id="@+id/swBlockMedia"
@@ -682,9 +914,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:background="#12161D"
+            android:background="@drawable/bg_card"
             android:orientation="vertical"
-            android:padding="12dp"
+            android:padding="14dp"
             android:visibility="gone">
 
             <!-- Cœur Shorts -->
@@ -1053,27 +1285,38 @@
         </LinearLayout>
 
         <!-- Live Logs -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:text="Journal en direct"
-            android:textColor="#F4F4F5"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tvLogs"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:background="#090B0E"
-            android:fontFamily="monospace"
-            android:minHeight="120dp"
-            android:padding="10dp"
-            android:text="Prêt."
-            android:textColor="#A1A1AA"
-            android:textSize="11sp" />
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="14dp">
 
-    </LinearLayout>
-</ScrollView>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Journal en direct"
+                android:textColor="#F4F4F5"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvLogs"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_stat_tile"
+                android:fontFamily="monospace"
+                android:lineSpacingExtra="2dp"
+                android:minHeight="130dp"
+                android:padding="12dp"
+                android:text="Prêt."
+                android:textColor="#94A3B8"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        </LinearLayout>
+    </ScrollView>
+</FrameLayout>

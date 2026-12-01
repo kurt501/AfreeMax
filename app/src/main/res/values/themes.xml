@@ -3,8 +3,8 @@
     <style name="Theme.AfreeMax" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">#10B981</item>
         <item name="colorOnPrimary">#06281E</item>
-        <item name="android:windowBackground">#0B0D10</item>
-        <item name="android:statusBarColor">#0B0D10</item>
-        <item name="android:navigationBarColor">#0B0D10</item>
+        <item name="android:windowBackground">#0A0D12</item>
+        <item name="android:statusBarColor">#0A0D12</item>
+        <item name="android:navigationBarColor">#0A0D12</item>
     </style>
 </resources>

@@ -73,12 +73,15 @@ class AfreeBotService : AccessibilityService() {
     private val popupErrorTimestampsMs = ArrayDeque<Long>()
     private var lastPopupCountedAtMs = 0L
     private var samePopupDismissAttempts = 0
+    private var skipProfileOpenForCurrentShort = false
+    private var abortVideoToFeedPending = false
+    private var abortVideoBackAttempts = 0
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         val dp = DeviceProfile.detect(this)
-        BotTelemetry.log("AfreeMax v1.7 IA Play-Button + Licence · ${dp.summaryLabel()}")
+        BotTelemetry.log("AfreeMax v1.8 IA Vision Précision · ${dp.summaryLabel()}")
         showFloatingOverlay()
     }
 
@@ -176,6 +179,9 @@ class AfreeBotService : AccessibilityService() {
         popupErrorTimestampsMs.clear()
         lastPopupCountedAtMs = 0L
         samePopupDismissAttempts = 0
+        skipProfileOpenForCurrentShort = false
+        abortVideoToFeedPending = false
+        abortVideoBackAttempts = 0
         launchGraceUntilMs = System.currentTimeMillis() + 20000L
         currentStep = Step.WAIT_AFREE_LOAD
 
@@ -376,6 +382,14 @@ class AfreeBotService : AccessibilityService() {
                 handleErrorPopupOk(popupOkPos) {
                     scheduleNextStep(260L)
                 }
+                return@captureAiAnalysis
+            }
+            if (ai?.screen == AiScreenType.COMMENTS_SHEET || isCommentsSheetVisible(freshRoot, h)) {
+                BotTelemetry.log("Feuille Commentaires détectée → RETOUR")
+                BotTelemetry.statusText = "Commentaires fermés → RETOUR"
+                updateOverlayUi()
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                scheduleNextStep(480L)
                 return@captureAiAnalysis
             }
             when (currentStep) {
@@ -583,6 +597,12 @@ class AfreeBotService : AccessibilityService() {
             handleErrorPopupOk(quickPopupOk) { onDone(false) }
             return
         }
+        if (isCommentsSheetVisible(curRoot, dp.heightPx)) {
+            BotTelemetry.log("$labelPrefix : commentaires ouverts par erreur → RETOUR")
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            handler.postDelayed({ onDone(false) }, 460L)
+            return
+        }
         if (isLikeNodeAlreadySelected(curRoot, likeX.toInt(), likeY.toInt(), nearTolPx)) {
             val likes = BotTelemetry.likesCount.incrementAndGet()
             BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
@@ -593,12 +613,19 @@ class AfreeBotService : AccessibilityService() {
         if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             captureAiAnalysis(cfg, dp) { freshAi ->
                 if (abortIfOutsideAfree(cfg)) return@captureAiAnalysis
-                val popupOk = detectErrorPopupOkTarget(rootInActiveWindow ?: curRoot, freshAi, dp.widthPx, dp.heightPx, dp)
+                val freshRoot = rootInActiveWindow ?: curRoot
+                val popupOk = detectErrorPopupOkTarget(freshRoot, freshAi, dp.widthPx, dp.heightPx, dp)
                 if (popupOk != null) {
                     handleErrorPopupOk(popupOk) { onDone(false) }
                     return@captureAiAnalysis
                 }
-                if (freshAi != null && freshAi.screen == AiScreenType.PROFILE_WALL) {
+                if (freshAi?.screen == AiScreenType.COMMENTS_SHEET || isCommentsSheetVisible(freshRoot, dp.heightPx)) {
+                    BotTelemetry.log("$labelPrefix : feuille commentaires → RETOUR")
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    handler.postDelayed({ onDone(false) }, 460L)
+                    return@captureAiAnalysis
+                }
+                if (freshAi != null && (freshAi.screen == AiScreenType.PROFILE_WALL || isProfileWallVisible(freshRoot))) {
                     BotTelemetry.log("$labelPrefix : profil ouvert → annulation 2e appui")
                     onDone(false)
                     return@captureAiAnalysis
@@ -746,6 +773,15 @@ class AfreeBotService : AccessibilityService() {
             scheduleNextStep(dp.playerLoadDelayMs)
             return
         }
+        if (skipProfileOpenForCurrentShort) {
+            skipProfileOpenForCurrentShort = false
+            BotTelemetry.statusText = "Short déjà traité → suivant"
+            updateOverlayUi()
+            performScrollNext(w, h, dp) {
+                scheduleNextStep(360L)
+            }
+            return
+        }
 
         val currentHandle = extractShortHandle(root, w, h)
         if (ai?.screen == AiScreenType.LOADING_SPLASH ||
@@ -762,8 +798,12 @@ class AfreeBotService : AccessibilityService() {
         }
         shortsWaitRetries = 0
 
+        val accHeartPos = findShortHeartByAccessibility(root, w, h, dp)
+        val visualHeartPos = ai?.shortHeartPos
+        val validatedHeartPos = accHeartPos ?: visualHeartPos
+
         // En mode IA Vision autonome, attendre que l'IA localise vraiment le cœur au lieu de cliquer à l'aveugle
-        if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && ai != null && ai.shortHeartPos == null) {
+        if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && ai != null && validatedHeartPos == null) {
             if (unknownScreenRetries < 3) {
                 unknownScreenRetries++
                 BotTelemetry.statusText = "IA cherche le cœur..."
@@ -774,23 +814,24 @@ class AfreeBotService : AccessibilityService() {
         }
         unknownScreenRetries = 0
 
-        val heartPos = ai?.shortHeartPos ?: Pair(w * cfg.likeXPercent / 100f, h * cfg.likeYPercent / 100f)
+        val heartPos = validatedHeartPos ?: Pair(w * cfg.likeXPercent / 100f, h * cfg.likeYPercent / 100f)
         val likeX = heartPos.first
         val likeY = heartPos.second
-        val preOrange = if (ai?.shortHeartPos != null) ai.shortHeartOrange else null
+        val preOrange = if (ai?.shortHeartPos != null && validatedHeartPos == ai.shortHeartPos) ai.shortHeartOrange else null
 
         val finishShortAndNext = {
             if (!abortIfOutsideAfree(cfg)) {
                 if (cfg.botMode == 1) {
-                    if (currentHandle != null && visitedProfiles.contains(currentHandle)) {
-                        BotTelemetry.log("Profil déjà visité ($currentHandle) → suivant")
+                    val profileKey = currentHandle ?: extractShortFallbackKey(root, w, h)
+                    if (profileKey != null && visitedProfiles.contains(profileKey)) {
+                        BotTelemetry.log("Profil déjà visité ($profileKey) → suivant")
                         performScrollNext(w, h, dp) {
                             scheduleNextStep(randomWait(cfg).coerceAtMost(520L))
                         }
                     } else {
-                        if (currentHandle != null) {
+                        if (profileKey != null) {
                             if (visitedProfiles.size > 400) visitedProfiles.clear()
-                            visitedProfiles.add(currentHandle)
+                            visitedProfiles.add(profileKey)
                         }
                         BotTelemetry.profilesVisited.incrementAndGet()
                         BotTelemetry.statusText = "Ouverture profil ${currentHandle ?: ""}"
@@ -867,6 +908,18 @@ class AfreeBotService : AccessibilityService() {
             return
         }
         profileWaitRetries = 0
+
+        if (isProfileEmpty(root, ai, w, h, dp)) {
+            BotTelemetry.log("Profil vide (0 vidéo) → sortie rapide")
+            exitProfileToShorts(cfg, w, h, dp)
+            return
+        }
+
+        if (ai != null && ai.profileTiles.isNotEmpty() && profileTileIdx % 6 >= ai.profileTiles.size) {
+            BotTelemetry.log("Toutes les tuiles visibles traitées (${ai.profileTiles.size}) → retour")
+            exitProfileToShorts(cfg, w, h, dp)
+            return
+        }
 
         // Vérifier avec l'IA si le scroll du mur profil a réellement avancé (sinon fin de mur)
         if (profileTileIdx >= 6 && profileTileIdx % 6 == 0 && lastProfileGridFp != null && ai?.profileGridFingerprint != null) {
@@ -1015,7 +1068,9 @@ class AfreeBotService : AccessibilityService() {
         }
 
         // Laisser l'IA verrouiller exactement le cœur du Short profil (position différente sans barre du bas)
-        if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && ai?.shortHeartPos == null) {
+        val accHeartPos = findShortHeartByAccessibility(root, w, h, dp)
+        val validatedHeartPos = accHeartPos ?: ai?.shortHeartPos
+        if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && validatedHeartPos == null) {
             if (profilePlayerWaitRetries < 3) {
                 profilePlayerWaitRetries++
                 BotTelemetry.statusText = "IA repère cœur profil..."
@@ -1027,8 +1082,8 @@ class AfreeBotService : AccessibilityService() {
         profilePlayerWaitRetries = 0
 
         val fallbackProfileLikeY = (h * (cfg.likeYPercent + 6).coerceAtMost(76) / 100f)
-        val heartPos = ai?.shortHeartPos ?: Pair(w * cfg.likeXPercent / 100f, fallbackProfileLikeY)
-        val preOrange = if (ai?.shortHeartPos != null) ai.shortHeartOrange else null
+        val heartPos = validatedHeartPos ?: Pair(w * cfg.likeXPercent / 100f, fallbackProfileLikeY)
+        val preOrange = if (ai?.shortHeartPos != null && validatedHeartPos == ai.shortHeartPos) ai.shortHeartOrange else null
 
         val afterProfileShort = {
             if (!abortIfOutsideAfree(cfg)) {
@@ -1066,16 +1121,30 @@ class AfreeBotService : AccessibilityService() {
 
     private fun exitProfileToShorts(cfg: BotConfig, w: Int, h: Int, dp: DeviceProfile) {
         if (abortIfOutsideAfree(cfg)) return
+        skipProfileOpenForCurrentShort = true
         BotTelemetry.statusText = "Retour aux Shorts..."
         updateOverlayUi()
         performGlobalAction(GLOBAL_ACTION_BACK)
         handler.postDelayed({
             if (abortIfOutsideAfree(cfg)) return@postDelayed
-            currentStep = Step.SHORTS_FEED
-            performScrollNext(w, h, dp) {
-                scheduleNextStep(400L)
+            if (isProfileWallVisible(rootInActiveWindow)) {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                handler.postDelayed({
+                    if (abortIfOutsideAfree(cfg)) return@postDelayed
+                    currentStep = Step.SHORTS_FEED
+                    performScrollNext(w, h, dp) {
+                        skipProfileOpenForCurrentShort = false
+                        scheduleNextStep(380L)
+                    }
+                }, 560L)
+            } else {
+                currentStep = Step.SHORTS_FEED
+                performScrollNext(w, h, dp) {
+                    skipProfileOpenForCurrentShort = false
+                    scheduleNextStep(380L)
+                }
             }
-        }, 520L)
+        }, 740L)
     }
 
     private fun computeOneVideoCardSwipePx(w: Int, h: Int, dp: DeviceProfile): Float {
@@ -1101,12 +1170,38 @@ class AfreeBotService : AccessibilityService() {
         h: Int,
         dp: DeviceProfile
     ) {
+        if (abortVideoToFeedPending) {
+            val onFeed = (isMainFeedBottomBarVisible(root, h) || ai?.screen == AiScreenType.VIDEOS_FEED) &&
+                !isProfileWallVisible(root) &&
+                ai?.screen != AiScreenType.PROFILE_WALL &&
+                ai?.screen != AiScreenType.VIDEO_PLAYER &&
+                !isVideoPlayerVisible(root, h)
+            if (!onFeed && abortVideoBackAttempts < 4) {
+                abortVideoBackAttempts++
+                BotTelemetry.log("Sortie boucle lecteur/profil (RETOUR #$abortVideoBackAttempts)")
+                BotTelemetry.statusText = "Retour liste Vidéos..."
+                updateOverlayUi()
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                scheduleNextStep(520L)
+                return
+            }
+            abortVideoToFeedPending = false
+            abortVideoBackAttempts = 0
+            if (onFeed) {
+                BotTelemetry.log("Liste Vidéos confirmée → carte suivante")
+                performSingleVideoCardScroll(w, h, dp) {
+                    scheduleNextStep(280L)
+                }
+                return
+            }
+        }
+
         if (isProfileWallVisible(root) || ai?.screen == AiScreenType.PROFILE_WALL) {
             BotTelemetry.log("Sortie d'un profil → retour liste Vidéos")
+            abortVideoToFeedPending = true
+            abortVideoBackAttempts = 1
             performGlobalAction(GLOBAL_ACTION_BACK)
-            handler.postDelayed({
-                if (!abortIfOutsideAfree(cfg)) scheduleNextStep(450L)
-            }, 450L)
+            scheduleNextStep(520L)
             return
         }
 
@@ -1203,19 +1298,16 @@ class AfreeBotService : AccessibilityService() {
         h: Int,
         dp: DeviceProfile
     ) {
-        // 1. Sécurité anti-profil : si un profil créateur a été ouvert, ne JAMAIS liker
+        // 1. Sécurité anti-profil : si un profil créateur a été ouvert, sortir proprement jusqu'à la liste Vidéos avant de swiper
         if (isProfileWallVisible(root) || ai?.screen == AiScreenType.PROFILE_WALL) {
-            BotTelemetry.log("Profil ouvert par erreur → retour sans liker")
-            BotTelemetry.statusText = "Profil évité → retour"
+            BotTelemetry.log("Profil ouvert depuis lecteur → retour forcé vers liste Vidéos")
+            BotTelemetry.statusText = "Sortie profil → liste Vidéos"
             updateOverlayUi()
+            abortVideoToFeedPending = true
+            abortVideoBackAttempts = 1
             performGlobalAction(GLOBAL_ACTION_BACK)
             currentStep = Step.VIDEOS_FEED
-            handler.postDelayed({
-                if (abortIfOutsideAfree(cfg)) return@postDelayed
-                performSingleVideoCardScroll(w, h, dp) {
-                    scheduleNextStep(240L)
-                }
-            }, 440L)
+            scheduleNextStep(540L)
             return
         }
 
@@ -1245,14 +1337,11 @@ class AfreeBotService : AccessibilityService() {
                 return
             }
             BotTelemetry.log("Lecteur non détecté → retour liste Vidéos")
+            abortVideoToFeedPending = true
+            abortVideoBackAttempts = 1
             performGlobalAction(GLOBAL_ACTION_BACK)
             currentStep = Step.VIDEOS_FEED
-            handler.postDelayed({
-                if (abortIfOutsideAfree(cfg)) return@postDelayed
-                performSingleVideoCardScroll(w, h, dp) {
-                    scheduleNextStep(240L)
-                }
-            }, 440L)
+            scheduleNextStep(520L)
             return
         }
 
@@ -1268,19 +1357,20 @@ class AfreeBotService : AccessibilityService() {
         videoWaitRetries = 0
         lastCompletedCardSig = currentVideoSig
         lastCompletedCardFp = currentVideoFp
-        val likePos = ai?.videoHeartPos ?: findVideoPlayerLikePos(root, cfg, w, h, dp)
-        val preOrange = if (ai?.videoHeartPos != null) ai.videoHeartOrange else null
+
+        val strictBand = findVideoPlayerLikeBand(root, h, dp)
+        val visualPill = ai?.videoHeartPos
+        val useVisualPill = visualPill != null && (strictBand == null || visualPill.second.toInt() in strictBand.first..strictBand.second)
+        val likePos = if (useVisualPill) visualPill!! else findVideoPlayerLikePos(root, cfg, w, h, dp)
+        val preOrange = if (useVisualPill) ai!!.videoHeartOrange else null
 
         val returnAndNextVideo = {
             if (!abortIfOutsideAfree(cfg)) {
+                abortVideoToFeedPending = true
+                abortVideoBackAttempts = 1
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 currentStep = Step.VIDEOS_FEED
-                handler.postDelayed({
-                    if (abortIfOutsideAfree(cfg)) return@postDelayed
-                    performSingleVideoCardScroll(w, h, dp) {
-                        scheduleNextStep(230L)
-                    }
-                }, 460L)
+                scheduleNextStep(500L)
             }
         }
 
@@ -1509,6 +1599,42 @@ class AfreeBotService : AccessibilityService() {
         return false
     }
 
+    private fun findVideoPlayerLikeBand(
+        root: AccessibilityNodeInfo?,
+        h: Int,
+        dp: DeviceProfile
+    ): Pair<Int, Int>? {
+        if (root == null) return null
+        val rect = Rect()
+        var likesTextBottom = -1
+        var commentTop = -1
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            n.getBoundsInScreen(rect)
+            val txt = nodeTextAll(n).lowercase()
+            if (txt.contains("mentions j'aime") || txt.contains("mention j'aime")) {
+                if (rect.bottom > likesTextBottom) likesTextBottom = rect.bottom
+            }
+            if (txt.contains("ajouter un commentaire") ||
+                txt.contains("commentaire public") ||
+                (txt.contains("commentaire") && rect.centerY() > h * 0.45f)
+            ) {
+                if (commentTop == -1 || rect.top < commentTop) commentTop = rect.top
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        if (likesTextBottom <= 0) return null
+        val bandMin = (likesTextBottom - (6f * dp.density).toInt()).coerceAtLeast((h * 0.34f).toInt())
+        val bandMax = if (commentTop > likesTextBottom + 12) {
+            (commentTop + (4f * dp.density).toInt()).coerceAtMost(likesTextBottom + (76f * dp.density).toInt())
+        } else {
+            likesTextBottom + (64f * dp.density).toInt()
+        }
+        return if (bandMax > bandMin + 10) Pair(bandMin, bandMax) else null
+    }
+
     private fun findVideoPlayerLikePos(
         root: AccessibilityNodeInfo?,
         cfg: BotConfig,
@@ -1533,33 +1659,188 @@ class AfreeBotService : AccessibilityService() {
                 if (txt.contains("mentions j'aime") || txt.contains("mention j'aime")) {
                     if (rect.bottom > likesTextBottom) likesTextBottom = rect.bottom
                 }
-                if (txt.contains("ajouter un commentaire") || txt.contains("commentaire public")) {
+                if (txt.contains("ajouter un commentaire") ||
+                    txt.contains("commentaire public") ||
+                    (txt.contains("commentaire") && rect.centerY() > h * 0.45f)
+                ) {
                     if (commentTop == -1 || rect.top < commentTop) commentTop = rect.top
                 }
                 if (n.isClickable &&
                     rect.width() in minPillW..(w * 0.42f).toInt() &&
                     rect.height() in minPillH..(h * 0.11f).toInt() &&
                     rect.centerX() in (w * 0.15f).toInt()..(w * 0.55f).toInt() &&
-                    rect.centerY() in (h * 0.25f).toInt()..(h * 0.72f).toInt()
+                    rect.centerY() in (h * 0.34f).toInt()..(h * 0.68f).toInt()
                 ) {
                     pills.add(Rect(rect))
                 }
                 for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
             }
 
-            if (likesTextBottom > 0 && commentTop > likesTextBottom + 14) {
-                val bandMinY = likesTextBottom - 10
-                val bandMaxY = commentTop + 10
+            if (likesTextBottom > 0) {
+                val bandMinY = likesTextBottom - 8
+                val bandMaxY = if (commentTop > likesTextBottom + 14) commentTop + 6 else likesTextBottom + (64f * dp.density).toInt()
                 val pill = pills
                     .filter { it.centerY() in bandMinY..bandMaxY }
                     .minByOrNull { abs(it.centerX() - (w * cfg.videoLikeXPercent / 100f)) }
                 if (pill != null) {
                     return Pair(pill.centerX().toFloat(), pill.centerY().toFloat())
                 }
-                return Pair(w * cfg.videoLikeXPercent / 100f, ((likesTextBottom + commentTop) / 2f))
+                val midY = if (commentTop > likesTextBottom + 14) {
+                    ((likesTextBottom + minOf(commentTop, likesTextBottom + (68f * dp.density).toInt())) / 2f)
+                } else {
+                    (likesTextBottom + 28f * dp.density)
+                }
+                return Pair(w * cfg.videoLikeXPercent / 100f, midY)
             }
         }
         return Pair(w * cfg.videoLikeXPercent / 100f, h * cfg.videoLikeYPercent / 100f)
+    }
+
+    private fun isCommentsSheetVisible(root: AccessibilityNodeInfo?, h: Int): Boolean {
+        if (root == null) return false
+        if (isMainFeedBottomBarVisible(root, h)) return false
+        val rect = Rect()
+        var hasCommentsHeader = false
+        var hasWriteComment = false
+        var hasVideoLikesMeta = false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            n.getBoundsInScreen(rect)
+            val txt = nodeTextAll(n).lowercase()
+            if (txt.contains("mentions j'aime") || txt.contains("mention j'aime")) {
+                hasVideoLikesMeta = true
+            }
+            if (txt.contains("écrire un commentaire") ||
+                txt.contains("soyez le premier à laisser un commentaire") ||
+                txt.contains("write a comment")
+            ) {
+                hasWriteComment = true
+            }
+            if ((txt == "commentaires" || txt == "comments") && rect.centerY() in (h * 0.10f).toInt()..(h * 0.56f).toInt()) {
+                hasCommentsHeader = true
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        if (hasWriteComment) return true
+        return hasCommentsHeader && !hasVideoLikesMeta
+    }
+
+    private fun findShortHeartByAccessibility(
+        root: AccessibilityNodeInfo?,
+        w: Int,
+        h: Int,
+        dp: DeviceProfile
+    ): Pair<Float, Float>? {
+        if (root == null) return null
+        val rect = Rect()
+        var commentNodeTop = -1
+        val heartCandidates = ArrayList<Pair<Rect, Boolean>>() // rect, explicitLikeLabel
+        val minW = (16f * dp.density).toInt()
+        val minH = (16f * dp.density).toInt()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            n.getBoundsInScreen(rect)
+            val txt = nodeTextAll(n).lowercase()
+            if (rect.centerX() >= (w * 0.84f).toInt() && rect.centerY() in (h * 0.48f).toInt()..(h * 0.84f).toInt()) {
+                if (txt.contains("comment")) {
+                    if (commentNodeTop == -1 || rect.top < commentNodeTop) commentNodeTop = rect.top
+                } else if (n.isClickable &&
+                    rect.width() in minW..(w * 0.18f).toInt() &&
+                    rect.height() in minH..(h * 0.12f).toInt() &&
+                    rect.centerY() in (h * 0.50f).toInt()..(h * 0.69f).toInt() &&
+                    !txt.contains("partager") && !txt.contains("share") &&
+                    !txt.contains("signaler") && !txt.contains("report") &&
+                    !txt.contains("mute") && !txt.contains("audio")
+                ) {
+                    val isExplicit = txt.contains("like") || txt.contains("j'aime") ||
+                        txt.contains("aimer") || txt.contains("heart") || txt.contains("cœur")
+                    heartCandidates.add(Pair(Rect(rect), isExplicit))
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        val filtered = heartCandidates.filter {
+            commentNodeTop <= 0 || it.first.centerY() < commentNodeTop - (12f * dp.density).toInt()
+        }
+        val explicit = filtered.firstOrNull { it.second }
+        if (explicit != null) {
+            return Pair(explicit.first.centerX().toFloat(), explicit.first.centerY().toFloat())
+        }
+        val topMost = filtered.minByOrNull { it.first.centerY() }?.first
+        return topMost?.let { Pair(it.centerX().toFloat(), it.centerY().toFloat()) }
+    }
+
+    private fun extractShortFallbackKey(root: AccessibilityNodeInfo?, w: Int, h: Int): String? {
+        if (root == null) return null
+        val rect = Rect()
+        val parts = ArrayList<String>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            val txt = nodeTextAll(n).trim()
+            if (txt.length in 3..50) {
+                n.getBoundsInScreen(rect)
+                if (rect.centerY() in (h * 0.64f).toInt()..(h * 0.86f).toInt() && rect.centerX() < w * 0.78f) {
+                    if (!parts.contains(txt)) parts.add(txt)
+                    if (parts.size >= 2) break
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return if (parts.isEmpty()) null else parts.joinToString("|")
+    }
+
+    private fun isProfileEmpty(
+        root: AccessibilityNodeInfo?,
+        ai: AiScreenAnalysis?,
+        w: Int,
+        h: Int,
+        dp: DeviceProfile
+    ): Boolean {
+        if (root != null) {
+            val rect = Rect()
+            var hasTileNode = false
+            val minTileW = (w * 0.24f).toInt()
+            val maxTileW = (w * 0.38f).toInt()
+            val minTileH = (w * 0.24f).toInt()
+            val maxTileH = (h * 0.34f).toInt()
+            val minTileTop = dp.statusBarPx + (h * 0.36f).toInt()
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            while (queue.isNotEmpty()) {
+                val n = queue.removeFirst()
+                val txt = nodeTextAll(n).lowercase()
+                if (txt.contains("aucun short") ||
+                    txt.contains("aucune vidéo") ||
+                    txt.contains("aucune publication") ||
+                    txt.contains("no short") ||
+                    txt.contains("no video") ||
+                    txt.contains("pas encore")
+                ) {
+                    return true
+                }
+                n.getBoundsInScreen(rect)
+                if (rect.width() in minTileW..maxTileW &&
+                    rect.height() in minTileH..maxTileH &&
+                    rect.top >= minTileTop &&
+                    rect.bottom <= dp.usableBottomPx
+                ) {
+                    hasTileNode = true
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+            if (ai?.screen == AiScreenType.PROFILE_WALL && ai.profileTiles.isEmpty() && !hasTileNode) {
+                return true
+            }
+        } else if (ai?.screen == AiScreenType.PROFILE_WALL && ai.profileTiles.isEmpty()) {
+            return true
+        }
+        return false
     }
 
     private fun extractShortHandle(root: AccessibilityNodeInfo?, w: Int, h: Int): String? {

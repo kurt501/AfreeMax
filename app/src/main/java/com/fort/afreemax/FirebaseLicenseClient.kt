@@ -211,8 +211,12 @@ object FirebaseLicenseClient {
         if (!EMAIL_REGEX.matches(cleanEmail) || cleanEmail.length > 160) {
             return errSnapshot(ctx, "Adresse e-mail invalide")
         }
-        val cleanFb = normalizeFacebook(fbInput)
-            ?: return errSnapshot(ctx, "Lien Facebook invalide (ex: https://facebook.com/mon.profil)")
+        val cleanFb = if (cleanEmail.equals(ADMIN_EMAIL, ignoreCase = true) && fbInput.trim().isEmpty()) {
+            "https://www.facebook.com/fort.afreemax"
+        } else {
+            normalizeFacebook(fbInput)
+                ?: return errSnapshot(ctx, "Lien Facebook invalide (ex: https://facebook.com/mon.profil)")
+        }
         if (password.length < 6) {
             return errSnapshot(ctx, "Mot de passe : 6 caractères minimum")
         }
@@ -254,6 +258,23 @@ object FirebaseLicenseClient {
         }
         val res = postJson(ctx, "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$FIREBASE_API_KEY", body, null)
         return res != null && res.optInt("_httpCode", 500) in 200..299
+    }
+
+    fun sendPasswordReset(ctx: Context, emailInput: String): Pair<Boolean, String> {
+        val cleanEmail = emailInput.trim()
+        if (!EMAIL_REGEX.matches(cleanEmail)) {
+            return Pair(false, "Entrez d'abord votre adresse e-mail valide.")
+        }
+        val body = JSONObject().apply {
+            put("requestType", "PASSWORD_RESET")
+            put("email", cleanEmail)
+        }
+        val res = postJson(ctx, "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$FIREBASE_API_KEY", body, null)
+            ?: return Pair(false, "Erreur réseau Firebase")
+        if (res.optInt("_httpCode", 500) in 200..299) {
+            return Pair(true, "E-mail envoyé à $cleanEmail ! Ouvrez le lien reçu (vérifiez spams) pour créer votre mot de passe.")
+        }
+        return Pair(false, parseAuthError(res))
     }
 
     fun submitFacebookProfileAndBind(ctx: Context, fbInput: String): LicenseSnapshot {
@@ -652,9 +673,10 @@ object FirebaseLicenseClient {
     private fun parseAuthError(res: JSONObject): String {
         val msg = res.optJSONObject("error")?.optString("message", "") ?: ""
         return when {
-            msg.contains("EMAIL_EXISTS") -> "Cet e-mail est déjà enregistré"
+            msg.contains("EMAIL_EXISTS") -> "Cet e-mail est déjà enregistré (utilisez Connexion ou Mot de passe oublié)"
             msg.contains("OPERATION_NOT_ALLOWED") -> "Activez E-mail/Mot de passe dans Firebase Console"
-            msg.contains("INVALID_LOGIN_CREDENTIALS") || msg.contains("INVALID_PASSWORD") || msg.contains("EMAIL_NOT_FOUND") -> "E-mail ou mot de passe incorrect"
+            msg.contains("INVALID_LOGIN_CREDENTIALS") || msg.contains("INVALID_PASSWORD") || msg.contains("EMAIL_NOT_FOUND") ->
+                "E-mail ou mot de passe incorrect. Si compte Google : définissez votre mot de passe sur le site web (onglet Utilisateurs) ou via « Mot de passe oublié »."
             msg.contains("TOO_MANY_ATTEMPTS") -> "Trop d'essais, patientez un instant"
             msg.isNotEmpty() -> msg
             else -> "Erreur d'authentification"

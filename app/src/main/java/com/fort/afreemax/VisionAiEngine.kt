@@ -12,7 +12,8 @@ enum class AiScreenType {
     VIDEOS_FEED,
     VIDEO_PLAYER,
     PROFILE_WALL,
-    PROFILE_SHORT_PLAYER
+    PROFILE_SHORT_PLAYER,
+    COMMENTS_SHEET
 }
 
 data class AiScreenAnalysis(
@@ -187,10 +188,10 @@ object VisionAiEngine {
 
         // 3. Colonne d'icônes à droite : détecter la chaîne régulière des boutons circulaires (♡ en haut de la pile)
         val railBottom = if (hasBottomNav && tabsBarY != null) (tabsBarY - 14f * dp.density).toInt() else (dp.usableBottomPx - 16f * dp.density).toInt()
-        val railTop = (h * 0.46f).toInt()
+        val railTop = (h * 0.48f).toInt()
         val railClusters = detectRightRailClusters(bmp, w, railTop, railBottom.coerceAtLeast(railTop + 60), dp)
         val heartRect = pickHeartFromRailStack(railClusters, h)
-        val shortHeartPos = heartRect?.let { Pair(it.centerX().toFloat().coerceIn(w * 0.91f, w * 0.97f), it.centerY().toFloat()) }
+        val shortHeartPos = heartRect?.let { Pair(it.centerX().toFloat().coerceIn(w * 0.90f, w * 0.97f), it.centerY().toFloat()) }
         val shortHeartOrange = if (shortHeartPos != null) {
             checkOrangeAt(bmp, shortHeartPos.first.toInt(), shortHeartPos.second.toInt(), dp.shortRadiusX + 6, dp.shortRadiusY + 6)
         } else {
@@ -260,13 +261,18 @@ object VisionAiEngine {
         val profileTiles = if (isProfileVisually) detectProfileGridTiles(bmp, w, h, dp) else emptyList()
         val profileGridFp = if (profileTiles.isNotEmpty()) extractProfileGridFingerprint(bmp, w, h) else null
 
+        // 7b. Détecter l'ouverture accidentelle de la feuille Commentaires (sans barre du bas, corps blanc, flèche orange d'envoi en bas à droite)
+        val isCommentsSheetVisually = !hasBottomNav && !isProfileVisually && midWhite >= 0.72f &&
+            videoHeartPos == null && hasCommentsSendTriangle(bmp, w, h, dp)
+
         // 8. Détection du spinner orange centré sur fond blanc (profil ou Loading videos...)
-        val hasWhiteSpinner = !isProfileVisually && videoHeartPos == null && videoPlayTargets.isEmpty() &&
+        val hasWhiteSpinner = !isProfileVisually && !isCommentsSheetVisually && videoHeartPos == null && videoPlayTargets.isEmpty() &&
             topWhite >= 0.80f && midWhite >= 0.80f && detectCenterOrangeSpinner(bmp, w, h)
 
         // 9. Classification finale de l'écran (anti-faux positifs de chargement)
         val screen = when {
             isProfileVisually -> AiScreenType.PROFILE_WALL
+            isCommentsSheetVisually -> AiScreenType.COMMENTS_SHEET
             hasWhiteSpinner -> AiScreenType.LOADING_SPLASH
             !hasBottomNav && topWhite >= 0.82f && midWhite >= 0.82f && videoHeartPos == null -> AiScreenType.LOADING_SPLASH
             hasBottomNav && activeMainTab == 1 && videoCards.isEmpty() && videoPlayTargets.isEmpty() && midWhite >= 0.76f -> AiScreenType.LOADING_SPLASH
@@ -293,6 +299,7 @@ object VisionAiEngine {
             AiScreenType.VIDEO_PLAYER -> "L"
             AiScreenType.PROFILE_WALL -> "P"
             AiScreenType.PROFILE_SHORT_PLAYER -> "PS"
+            AiScreenType.COMMENTS_SHEET -> "C"
             AiScreenType.LOADING_SPLASH -> "⏳"
             AiScreenType.UNKNOWN -> "?"
         }
@@ -303,6 +310,7 @@ object VisionAiEngine {
             AiScreenType.PROFILE_WALL -> "PROFIL (${profileTiles.size} tuiles)"
             AiScreenType.SHORTS_FEED -> if (shortHeartPos != null) "SHORTS · Cœur ${(shortHeartPos.first * 100 / w).toInt()}%,${(shortHeartPos.second * 100 / h).toInt()}%" else "SHORTS"
             AiScreenType.PROFILE_SHORT_PLAYER -> if (shortHeartPos != null) "SHORT PROFIL · Cœur ${(shortHeartPos.second * 100 / h).toInt()}%" else "SHORT PROFIL"
+            AiScreenType.COMMENTS_SHEET -> "COMMENTAIRES · Retour"
             AiScreenType.LOADING_SPLASH -> "CHARGEMENT"
             AiScreenType.UNKNOWN -> "ANALYSE"
         }
@@ -561,6 +569,27 @@ object VisionAiEngine {
         return if (total == 0) 0f else white.toFloat() / total.toFloat()
     }
 
+    private fun hasCommentsSendTriangle(bmp: Bitmap, w: Int, h: Int, dp: DeviceProfile): Boolean {
+        val sx = (w * 0.85f).toInt().coerceIn(0, bmp.width - 1)
+        val ex = (w * 0.96f).toInt().coerceIn(sx, bmp.width - 1)
+        val sy = (dp.usableBottomPx - (72f * dp.density).toInt()).coerceIn((h * 0.82f).toInt(), bmp.height - 1)
+        val ey = (dp.usableBottomPx - 4).coerceIn(sy, bmp.height - 1)
+        var orangeHits = 0
+        var y = sy
+        while (y <= ey) {
+            var x = sx
+            while (x <= ex) {
+                if (isAfreeOrange(bmp.getPixel(x, y))) {
+                    orangeHits++
+                    if (orangeHits >= 10) return true
+                }
+                x += 3
+            }
+            y += 3
+        }
+        return false
+    }
+
     private fun detectRightRailClusters(
         bmp: Bitmap,
         w: Int,
@@ -568,9 +597,9 @@ object VisionAiEngine {
         yEnd: Int,
         dp: DeviceProfile
     ): List<Rect> {
-        val sx = (w * 0.905f).toInt().coerceIn(0, bmp.width - 1)
-        val ex = (w * 0.978f).toInt().coerceIn(sx, bmp.width - 1)
-        val step = 3
+        val sx = (w * 0.890f).toInt().coerceIn(0, bmp.width - 1)
+        val ex = (w * 0.975f).toInt().coerceIn(sx, bmp.width - 1)
+        val step = (2f * dp.density).toInt().coerceIn(2, 5)
         val rowData = ArrayList<Pair<Int, Int>>() // y, centroidX
         var y = yStart.coerceIn(0, bmp.height - 1)
         val limitY = yEnd.coerceIn(y, bmp.height - 1)
@@ -585,15 +614,15 @@ object VisionAiEngine {
                 }
                 x += step
             }
-            if (brightCount in 2..16) {
+            if (brightCount in 1..24) {
                 rowData.add(Pair(y, sumX / brightCount))
             }
             y += step
         }
         if (rowData.isEmpty()) return emptyList()
 
-        val maxGap = (10f * dp.density).toInt().coerceAtLeast(18)
-        val minSpan = (12f * dp.density).toInt().coerceAtLeast(22)
+        val maxGap = (12f * dp.density).toInt().coerceAtLeast(22)
+        val minSpan = (8f * dp.density).toInt().coerceIn(14, 18)
         val maxSpan = (55f * dp.density).toInt().coerceAtLeast(110)
         val clusters = ArrayList<Rect>()
         var cStart = rowData[0].first
@@ -634,9 +663,10 @@ object VisionAiEngine {
         if (inBand.isEmpty()) return null
         if (inBand.size == 1) {
             val single = inBand[0]
-            return if (single.centerY() in (h * 0.54f).toInt()..(h * 0.76f).toInt()) single else null
+            // Rejeter tout bouton isolé trop bas (💬 Commentaires / ↗ Partager)
+            return if (single.centerY() in (h * 0.51f).toInt()..(h * 0.67f).toInt()) single else null
         }
-        // Remonter depuis le bouton du bas le long de la pile régulière (espacement ~4.0%..10.5% de h)
+        // Remonter depuis le bouton du bas le long de la pile régulière (espacement ~3.8%..11% de h)
         val minStep = (h * 0.038f).toInt()
         val maxStep = (h * 0.11f).toInt()
         var topIdx = inBand.lastIndex
@@ -651,10 +681,10 @@ object VisionAiEngine {
             }
         }
         val candidate = inBand[topIdx]
-        return if (candidate.centerY() in (h * 0.50f).toInt()..(h * 0.78f).toInt()) {
+        return if (candidate.centerY() in (h * 0.50f).toInt()..(h * 0.69f).toInt()) {
             candidate
         } else {
-            inBand.firstOrNull { it.centerY() in (h * 0.54f).toInt()..(h * 0.76f).toInt() }
+            inBand.firstOrNull { it.centerY() in (h * 0.50f).toInt()..(h * 0.68f).toInt() }
         }
     }
 
@@ -763,89 +793,123 @@ object VisionAiEngine {
     }
 
     private fun detectVideoPlayerHeartPill(bmp: Bitmap, w: Int, h: Int, dp: DeviceProfile): Pair<Float, Float>? {
-        val yStart = (h * 0.30f).toInt().coerceIn(0, bmp.height - 1)
+        val yStart = (h * 0.36f).toInt().coerceIn(0, bmp.height - 1)
         val yEnd = (h * 0.68f).toInt().coerceIn(yStart, bmp.height - 1)
-        val sx = (w * 0.22f).toInt()
-        val ex = (w * 0.74f).toInt()
-        val step = 4
+        val scanLeft = (w * 0.04f).toInt()
+        val scanRight = (w * 0.92f).toInt()
+        val step = (3f * dp.density).toInt().coerceIn(2, 5)
+        val minPillW = (24f * dp.density).toInt()
+        val maxPillW = (w * 0.42f).toInt()
+        val wideBoxW = (w * 0.46f).toInt()
+        val maxGapPx = (16f * dp.density).toInt()
 
-        var bestRowY = -1
-        var bestPillHits = 0
+        val rowMatches = ArrayList<Triple<Int, Int, Int>>() // y, left, right
         var y = yStart
         while (y <= yEnd) {
-            var hits = 0
-            var x = sx
-            while (x <= ex) {
+            var runStart = -1
+            var runLast = -1
+            var hasWideCommentBox = false
+            var bestRowPillLeft = -1
+            var bestRowPillRight = -1
+
+            var x = scanLeft
+            while (x <= scanRight) {
                 val px = bmp.getPixel(x, y)
-                if (isGrayPill(px) || isAfreeOrange(px)) hits++
+                val isPillPx = isGrayPill(px) || isAfreeOrange(px)
+                if (isPillPx) {
+                    if (runStart == -1) runStart = x
+                    runLast = x
+                } else if (runStart != -1 && (x - runLast) > maxGapPx) {
+                    val runW = runLast - runStart
+                    if (runW > wideBoxW) {
+                        hasWideCommentBox = true
+                        break
+                    }
+                    val cx = (runStart + runLast) / 2
+                    if (runW in minPillW..maxPillW && cx in (w * 0.16f).toInt()..(w * 0.50f).toInt() && bestRowPillLeft == -1) {
+                        bestRowPillLeft = runStart
+                        bestRowPillRight = runLast
+                    }
+                    runStart = -1
+                }
                 x += step
             }
-            if (hits > bestPillHits) {
-                bestPillHits = hits
-                bestRowY = y
+            if (!hasWideCommentBox && runStart != -1) {
+                val runW = runLast - runStart
+                if (runW > wideBoxW) {
+                    hasWideCommentBox = true
+                } else {
+                    val cx = (runStart + runLast) / 2
+                    if (runW in minPillW..maxPillW && cx in (w * 0.16f).toInt()..(w * 0.50f).toInt() && bestRowPillLeft == -1) {
+                        bestRowPillLeft = runStart
+                        bestRowPillRight = runLast
+                    }
+                }
+            }
+
+            if (!hasWideCommentBox && bestRowPillLeft != -1) {
+                rowMatches.add(Triple(y, bestRowPillLeft, bestRowPillRight))
             }
             y += step
         }
 
-        if (bestRowY == -1 || bestPillHits < 8) return null
+        if (rowMatches.isEmpty()) return null
 
-        val bandTop = (bestRowY - 18f * dp.density).toInt().coerceAtLeast(yStart)
-        val bandBot = (bestRowY + 18f * dp.density).toInt().coerceAtMost(yEnd)
-        var pillLeft = -1
-        var pillRight = -1
-        var gapCount = 0
-        var x = (w * 0.20f).toInt()
-        val limitX = (w * 0.50f).toInt()
-        while (x <= limitX) {
-            var colHasPill = false
-            var yy = bandTop
-            while (yy <= bandBot) {
-                val px = bmp.getPixel(x, yy)
-                if (isGrayPill(px) || isAfreeOrange(px)) {
-                    colHasPill = true
-                    break
-                }
-                yy += step
+        // Regrouper verticalement les lignes formant la pilule (hauteur typique 14dp..54dp), en ignorant les blocs isolés trop hauts/bas
+        val minBandSpan = (12f * dp.density).toInt()
+        val maxBandGap = (12f * dp.density).toInt()
+        val bands = ArrayList<List<Triple<Int, Int, Int>>>()
+        var current = ArrayList<Triple<Int, Int, Int>>()
+        current.add(rowMatches[0])
+        for (i in 1 until rowMatches.size) {
+            if (rowMatches[i].first - rowMatches[i - 1].first <= maxBandGap) {
+                current.add(rowMatches[i])
+            } else {
+                if (current.last().first - current.first().first >= minBandSpan) bands.add(current)
+                current = ArrayList()
+                current.add(rowMatches[i])
             }
-            if (colHasPill) {
-                if (pillLeft == -1) pillLeft = x
-                pillRight = x
-                gapCount = 0
-            } else if (pillLeft != -1) {
-                gapCount++
-                if (gapCount >= 4) break
-            }
-            x += step
         }
+        if (current.last().first - current.first().first >= minBandSpan) bands.add(current)
 
-        if (pillLeft != -1 && (pillRight - pillLeft) >= (20f * dp.density).toInt()) {
-            return Pair(((pillLeft + pillRight) / 2f), bestRowY.toFloat())
-        }
-        return Pair(w * 0.35f, bestRowY.toFloat())
+        val chosenBand = bands.firstOrNull {
+            val midY = (it.first().first + it.last().first) / 2
+            midY in (h * 0.40f).toInt()..(h * 0.60f).toInt()
+        } ?: bands.firstOrNull() ?: return null
+
+        val midEntry = chosenBand[chosenBand.size / 2]
+        val centerY = (chosenBand.first().first + chosenBand.last().first) / 2f
+        val centerX = ((midEntry.second + midEntry.third) / 2f).coerceIn(w * 0.20f, w * 0.48f)
+        return Pair(centerX, centerY)
     }
 
     private fun detectProfileGridTiles(bmp: Bitmap, w: Int, h: Int, dp: DeviceProfile): List<Pair<Float, Float>> {
-        val yStart = (h * 0.32f).toInt().coerceIn(0, bmp.height - 1)
+        val yStart = (h * 0.43f).toInt().coerceIn(0, bmp.height - 1)
         val yEnd = (dp.usableBottomPx - 8).coerceIn(yStart + 40, bmp.height - 1)
         val step = (4f * dp.density).toInt().coerceIn(5, 12)
-        val sampleXs = intArrayOf(
-            (w * 0.10f).toInt(), (w * 0.20f).toInt(), (w * 0.28f).toInt(),
-            (w * 0.42f).toInt(), (w * 0.52f).toInt(), (w * 0.60f).toInt(),
-            (w * 0.74f).toInt(), (w * 0.84f).toInt(), (w * 0.92f).toInt()
+        val colSamplesX = arrayOf(
+            intArrayOf((w * 0.10f).toInt(), (w * 0.18f).toInt(), (w * 0.26f).toInt()),
+            intArrayOf((w * 0.42f).toInt(), (w * 0.50f).toInt(), (w * 0.58f).toInt()),
+            intArrayOf((w * 0.74f).toInt(), (w * 0.82f).toInt(), (w * 0.90f).toInt())
         )
+        val colCentersX = floatArrayOf(0.17f, 0.50f, 0.83f)
 
         val rows = ArrayList<Pair<Int, Int>>()
         var inRow = false
         var rowTop = 0
         var lastContent = 0
-        val minRowH = (h * 0.14f).toInt()
+        val minRowH = (h * 0.13f).toInt()
         var y = yStart
         while (y <= yEnd) {
-            var nonWhiteSamples = 0
-            for (cx in sampleXs) {
-                if (!isWhite(bmp.getPixel(cx, y))) nonWhiteSamples++
+            var nonWhiteCols = 0
+            for (c in 0 until 3) {
+                var colNonWhite = 0
+                for (cx in colSamplesX[c]) {
+                    if (!isWhite(bmp.getPixel(cx, y))) colNonWhite++
+                }
+                if (colNonWhite >= 2) nonWhiteCols++
             }
-            if (nonWhiteSamples >= 2) {
+            if (nonWhiteCols >= 1) {
                 if (!inRow) {
                     inRow = true
                     rowTop = y
@@ -864,20 +928,31 @@ object VisionAiEngine {
         }
 
         if (rows.isEmpty()) return emptyList()
-        val row1Y = ((rows[0].first + rows[0].second) / 2f)
-        val row2Y = if (rows.size >= 2) {
-            ((rows[1].first + rows[1].second) / 2f)
-        } else {
-            (row1Y + (w / 3f) * 1.55f).coerceAtMost(dp.usableBottomPx - 20f * dp.density)
+
+        // Ajouter UNIQUEMENT les tuiles réellement présentes colonne par colonne (jamais de rangée fictive)
+        val tiles = ArrayList<Pair<Float, Float>>()
+        for (rIdx in 0 until minOf(rows.size, 2)) {
+            val rowBand = rows[rIdx]
+            val rowCenterY = (rowBand.first + rowBand.second) / 2f
+            for (c in 0 until 3) {
+                var totalSteps = 0
+                var filledSteps = 0
+                var sy = rowBand.first
+                while (sy <= rowBand.second) {
+                    totalSteps++
+                    var colHits = 0
+                    for (cx in colSamplesX[c]) {
+                        if (!isWhite(bmp.getPixel(cx, sy))) colHits++
+                    }
+                    if (colHits >= 2) filledSteps++
+                    sy += step * 2
+                }
+                if (totalSteps > 0 && (filledSteps.toFloat() / totalSteps.toFloat()) >= 0.42f) {
+                    tiles.add(Pair(w * colCentersX[c], rowCenterY))
+                }
+            }
         }
-        return listOf(
-            Pair(w * 0.17f, row1Y),
-            Pair(w * 0.50f, row1Y),
-            Pair(w * 0.83f, row1Y),
-            Pair(w * 0.17f, row2Y),
-            Pair(w * 0.50f, row2Y),
-            Pair(w * 0.83f, row2Y)
-        )
+        return tiles
     }
 
     private fun extractProfileGridFingerprint(bmp: Bitmap, w: Int, h: Int): IntArray {
