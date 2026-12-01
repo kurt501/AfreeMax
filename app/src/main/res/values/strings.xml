@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">AfreeMax</string>
     <string name="accessibility_service_label">AfreeMax — Bot Complet</string>
-    <string name="accessibility_service_description">Automatise les likes Shorts, Profils créateurs et Vidéos sur AFree avec blocage médias VPN.</string>
+    <string name="accessibility_service_description">Automatise les likes Shorts, Profils créateurs et Vidéos sur AFree avec blocage médias VPN et vérification du like.</string>
 </resources>

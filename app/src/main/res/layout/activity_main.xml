@@ -23,7 +23,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Version indépendante · Shorts + Profils + Vidéos + VPN"
+            android:text="Vérif. like + 2e clic · Pause auto hors appli · Positions réglables"
             android:textColor="#A1A1AA"
             android:textSize="13sp" />
 
@@ -275,12 +275,12 @@
                 android:textColor="#F4F4F5" />
         </RadioGroup>
 
-        <!-- Configuration Section -->
+        <!-- General Settings -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Réglages rapides &amp; Coordonnées"
+            android:text="Réglages généraux"
             android:textColor="#F4F4F5"
             android:textSize="16sp"
             android:textStyle="bold" />
@@ -400,12 +400,12 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Max vidéos / profil (0=tout)"
+                        android:text="Délai vérif. like (ms)"
                         android:textColor="#A1A1AA"
                         android:textSize="12sp" />
 
                     <EditText
-                        android:id="@+id/etMaxProfileVideos"
+                        android:id="@+id/etPostLikeDelayMs"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="number"
@@ -422,12 +422,12 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Limite session (0=infini)"
+                        android:text="Max vidéos / profil"
                         android:textColor="#A1A1AA"
                         android:textSize="12sp" />
 
                     <EditText
-                        android:id="@+id/etSessionLimit"
+                        android:id="@+id/etMaxProfileVideos"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:inputType="number"
@@ -435,10 +435,52 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Limite session (0 = illimité)"
+                android:textColor="#A1A1AA"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/etSessionLimit"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="number"
+                android:textColor="#F4F4F5" />
+        </LinearLayout>
+
+        <!-- Emplacements des boutons (X% / Y%) -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Emplacements des boutons (X% largeur / Y% hauteur)"
+            android:textColor="#34D399"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="0% = gauche/haut · 50% = centre · 100% = droite/bas"
+            android:textColor="#A1A1AA"
+            android:textSize="11sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#12161D"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <!-- Cœur Shorts -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
                 android:orientation="horizontal">
 
                 <LinearLayout
@@ -486,6 +528,7 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <!-- Cœur Vidéo -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -537,14 +580,293 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <Button
-                android:id="@+id/btnSaveConfig"
+            <!-- Onglet Shorts -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Onglet Shorts X (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etShortsTabX"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Onglet Shorts Y (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etShortsTabY"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Onglet Vidéos -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Onglet Vidéos X (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etVideosTabX"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Onglet Vidéos Y (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etVideosTabY"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Carte Vidéo (liste) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Clic Vidéo X (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etVideoCardX"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Clic Vidéo Y (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etVideoCardY"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Profil créateur (@pseudo) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Auteur @pseudo X (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etAuthorX"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Auteur @pseudo Y (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etAuthorY"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Lignes grille profil -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Grille Profil Ligne 1 Y (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etProfileRow1Y"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Grille Profil Ligne 2 Y (%)"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+
+                    <EditText
+                        android:id="@+id/etProfileRow2Y"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:textColor="#F4F4F5" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:backgroundTint="#27272A"
-                android:text="Enregistrer les réglages"
-                android:textColor="#F4F4F5" />
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnSaveConfig"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="#10B981"
+                    android:text="Enregistrer"
+                    android:textColor="#06281E"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnResetPositions"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:text="Réinitialiser X/Y"
+                    android:textColor="#D4D4D8" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Live Logs -->

@@ -50,6 +50,8 @@ class AfreeBotService : AccessibilityService() {
     private var profileConsecutiveLiked = 0
     private var profileGridScrolls = 0
     private var profileWaitRetries = 0
+    private var launchGraceUntilMs = 0L
+    private var outsideAfreeCount = 0
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -59,7 +61,15 @@ class AfreeBotService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Driven by deterministic state machine
+        if (!BotTelemetry.botRunning || event == null) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val evPkg = event.packageName?.toString() ?: return
+            if (evPkg == "com.android.systemui" || evPkg.contains("permission", ignoreCase = true)) return
+            val cfg = BotConfig.load(this)
+            if (System.currentTimeMillis() > launchGraceUntilMs && !isTargetAfreePackage(evPkg, cfg)) {
+                stopTask("Pause auto : sorti d'AFree")
+            }
+        }
     }
 
     override fun onInterrupt() {
@@ -73,6 +83,23 @@ class AfreeBotService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun isTargetAfreePackage(pkg: String, cfg: BotConfig): Boolean {
+        if (pkg.isEmpty()) return false
+        return pkg == cfg.targetPackage || pkg.contains("afree", ignoreCase = true)
+    }
+
+    private fun abortIfOutsideAfree(cfg: BotConfig): Boolean {
+        if (!BotTelemetry.botRunning) return true
+        val pkg = rootInActiveWindow?.packageName?.toString() ?: ""
+        if (!isTargetAfreePackage(pkg, cfg)) {
+            if (System.currentTimeMillis() > launchGraceUntilMs) {
+                stopTask("Pause auto : hors d'AFree")
+            }
+            return true
+        }
+        return false
+    }
+
     fun startTask(launchApp: Boolean = true) {
         val cfg = BotConfig.load(this)
         if (BotTelemetry.botRunning) return
@@ -82,6 +109,8 @@ class AfreeBotService : AccessibilityService() {
         profileConsecutiveLiked = 0
         profileGridScrolls = 0
         profileWaitRetries = 0
+        outsideAfreeCount = 0
+        launchGraceUntilMs = System.currentTimeMillis() + 4500L
         currentStep = if (cfg.botMode == 2) Step.VIDEOS_FEED else Step.SHORTS_FEED
 
         val modeName = when (cfg.botMode) {
@@ -93,33 +122,39 @@ class AfreeBotService : AccessibilityService() {
         updateOverlayUi()
 
         val currentPkg = rootInActiveWindow?.packageName?.toString() ?: ""
-        val alreadyInsideAfree = currentPkg == cfg.targetPackage || currentPkg.contains("afree", ignoreCase = true)
+        val alreadyInsideAfree = isTargetAfreePackage(currentPkg, cfg)
+        if (alreadyInsideAfree) {
+            launchGraceUntilMs = 0L
+        }
 
         if (!alreadyInsideAfree && launchApp) {
             BotTelemetry.statusText = "Ouverture d'AFree..."
             updateOverlayUi()
             val launched = tryLaunchTargetPackage(cfg.targetPackage)
             if (!launched) {
-                BotTelemetry.statusText = "Ouvre AFree..."
-                BotTelemetry.log("Ouvre AFree manuellement, le bot démarrera automatiquement")
-                updateOverlayUi()
-                scheduleNextStep(1000L)
+                stopTask("AFree introuvable — ouvre AFree puis appuie sur GO")
                 return
             }
         }
 
-        val startDelay = if (alreadyInsideAfree) 350L else 1400L
+        val startDelay = if (alreadyInsideAfree) 350L else 1500L
         handler.postDelayed({
             if (!BotTelemetry.botRunning) return@postDelayed
             if (cfg.autoTapShorts) {
-                if (cfg.botMode == 2) {
-                    tapTab(cfg, "Vidéos", cfg.videosTabXPercent, cfg.videosTabYPercent)
+                val nowPkg = rootInActiveWindow?.packageName?.toString() ?: ""
+                if (isTargetAfreePackage(nowPkg, cfg)) {
+                    launchGraceUntilMs = 0L
+                    if (cfg.botMode == 2) {
+                        tapTab("Vidéos", cfg.videosTabXPercent, cfg.videosTabYPercent)
+                    } else {
+                        tapTab("Shorts", cfg.shortsXPercent, cfg.shortsYPercent)
+                    }
+                    scheduleNextStep(900L)
                 } else {
-                    tapTab(cfg, "Shorts", cfg.shortsXPercent, cfg.shortsYPercent)
+                    scheduleNextStep(800L)
                 }
-                scheduleNextStep(900L)
             } else {
-                scheduleNextStep(300L)
+                scheduleNextStep(350L)
             }
         }, startDelay)
     }
@@ -153,11 +188,12 @@ class AfreeBotService : AccessibilityService() {
     }
 
     fun stopTask(reason: String = "Arrêt manuel") {
+        if (!BotTelemetry.botRunning && BotTelemetry.statusText == reason) return
         BotTelemetry.botRunning = false
         BotTelemetry.statusText = reason
         stepScheduled = false
         handler.removeCallbacksAndMessages(null)
-        BotTelemetry.log("Bot arrêté : $reason")
+        BotTelemetry.log("Bot en pause/arrêt : $reason")
         updateOverlayUi()
     }
 
@@ -181,12 +217,24 @@ class AfreeBotService : AccessibilityService() {
 
         val root = rootInActiveWindow
         val pkg = root?.packageName?.toString() ?: ""
-        if (pkg.isNotEmpty() && pkg != cfg.targetPackage && !pkg.contains("afree", ignoreCase = true)) {
-            BotTelemetry.statusText = "En attente d'AFree..."
-            updateOverlayUi()
-            scheduleNextStep(900L)
+        if (!isTargetAfreePackage(pkg, cfg)) {
+            if (System.currentTimeMillis() < launchGraceUntilMs) {
+                BotTelemetry.statusText = "Ouverture d'AFree..."
+                updateOverlayUi()
+                scheduleNextStep(700L)
+                return
+            }
+            outsideAfreeCount++
+            if (outsideAfreeCount >= 2 || (pkg.isNotEmpty() && pkg != "com.android.systemui")) {
+                stopTask("Pause auto : hors d'AFree")
+                return
+            }
+            scheduleNextStep(500L)
             return
         }
+
+        outsideAfreeCount = 0
+        launchGraceUntilMs = 0L
 
         val (w, h) = getScreenSize()
         when (currentStep) {
@@ -198,79 +246,159 @@ class AfreeBotService : AccessibilityService() {
         }
     }
 
-    private fun stepShortsFeed(cfg: BotConfig, root: AccessibilityNodeInfo?, w: Int, h: Int) {
-        val likeX = w * cfg.likeXPercent / 100f
-        val likeY = h * cfg.likeYPercent / 100f
-        val currentHandle = extractShortHandle(root, w, h)
-
-        val finishShortAndNext = {
-            if (!BotTelemetry.botRunning) Unit
-            else if (cfg.botMode == 1) {
-                if (currentHandle != null && visitedProfiles.contains(currentHandle)) {
-                    BotTelemetry.log("Profil déjà visité ($currentHandle) → suivant")
-                    performScrollNext(w, h) {
-                        scheduleNextStep(randomWait(cfg).coerceAtMost(950L))
+    private fun confirmLikeAttempt(
+        cfg: BotConfig,
+        likeX: Float,
+        likeY: Float,
+        radiusX: Int,
+        radiusY: Int,
+        labelPrefix: String,
+        verifyWait: Long,
+        attempt: Int,
+        onDone: (likedNow: Boolean) -> Unit
+    ) {
+        if (abortIfOutsideAfree(cfg)) return
+        val curRoot = rootInActiveWindow
+        if (isLikeNodeAlreadySelected(curRoot, likeX.toInt(), likeY.toInt())) {
+            val likes = BotTelemetry.likesCount.incrementAndGet()
+            BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
+            updateOverlayUi()
+            handler.postDelayed({ onDone(true) }, 180L)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX, radiusY) { isOrange, _ ->
+                if (abortIfOutsideAfree(cfg)) return@checkHeartOrWhiteHeader
+                if (isOrange) {
+                    val likes = BotTelemetry.likesCount.incrementAndGet()
+                    BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
+                    updateOverlayUi()
+                    handler.postDelayed({ onDone(true) }, 180L)
+                } else if (attempt == 1) {
+                    BotTelemetry.log("$labelPrefix : non validé → 2e appui")
+                    BotTelemetry.statusText = "$labelPrefix : 2e appui..."
+                    updateOverlayUi()
+                    performTap(likeX, likeY) {
+                        handler.postDelayed({
+                            confirmLikeAttempt(cfg, likeX, likeY, radiusX, radiusY, labelPrefix, verifyWait, 2, onDone)
+                        }, verifyWait)
                     }
                 } else {
-                    if (currentHandle != null) {
-                        if (visitedProfiles.size > 400) visitedProfiles.clear()
-                        visitedProfiles.add(currentHandle)
-                    }
-                    BotTelemetry.profilesVisited.incrementAndGet()
-                    BotTelemetry.statusText = "Ouverture profil ${currentHandle ?: ""}"
+                    BotTelemetry.log("$labelPrefix : non confirmé après 2 appuis")
+                    BotTelemetry.statusText = "$labelPrefix : non confirmé"
                     updateOverlayUi()
-                    profileTileIdx = 0
-                    profileVideosDone = 0
-                    profileConsecutiveLiked = 0
-                    profileGridScrolls = 0
-                    profileWaitRetries = 0
-                    val authorPos = findAuthorHandleCenter(root, w, h) ?: Pair(w * 0.14f, h * 0.83f)
-                    performTap(authorPos.first, authorPos.second) {
-                        currentStep = Step.PROFILE_GRID
-                        scheduleNextStep(1100L)
-                    }
+                    handler.postDelayed({ onDone(false) }, 180L)
                 }
-            } else {
-                performScrollNext(w, h) {
-                    val cap = (2750L - cfg.postLikeDelayMs - 260L).coerceAtLeast(350L)
-                    scheduleNextStep(randomWait(cfg).coerceAtMost(cap))
+            }
+        } else {
+            val likes = BotTelemetry.likesCount.incrementAndGet()
+            BotTelemetry.statusText = "$labelPrefix liké (#$likes)"
+            updateOverlayUi()
+            handler.postDelayed({ onDone(true) }, 180L)
+        }
+    }
+
+    private fun likeWithVerification(
+        cfg: BotConfig,
+        root: AccessibilityNodeInfo?,
+        likeX: Float,
+        likeY: Float,
+        radiusX: Int,
+        radiusY: Int,
+        labelPrefix: String,
+        onAlreadyLiked: () -> Unit,
+        onDone: (likedNow: Boolean) -> Unit
+    ) {
+        val verifyWait = cfg.postLikeDelayMs.coerceIn(380L, 1200L)
+
+        val doFirstTap = {
+            if (!abortIfOutsideAfree(cfg)) {
+                performTap(likeX, likeY) {
+                    handler.postDelayed({
+                        confirmLikeAttempt(cfg, likeX, likeY, radiusX, radiusY, labelPrefix, verifyWait, 1, onDone)
+                    }, verifyWait)
                 }
             }
         }
 
         if (cfg.skipAlreadyLiked && isLikeNodeAlreadySelected(root, likeX.toInt(), likeY.toInt())) {
             BotTelemetry.skippedAlreadyLiked.incrementAndGet()
-            BotTelemetry.statusText = "Déjà liké → suivant"
+            BotTelemetry.statusText = "$labelPrefix : déjà liké"
             updateOverlayUi()
-            finishShortAndNext()
+            onAlreadyLiked()
             return
         }
 
         if (cfg.skipAlreadyLiked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), w, h) { isOrange, _ ->
-                if (!BotTelemetry.botRunning) return@checkHeartOrWhiteHeader
+            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX, radiusY) { isOrange, _ ->
+                if (abortIfOutsideAfree(cfg)) return@checkHeartOrWhiteHeader
                 if (isOrange) {
                     BotTelemetry.skippedAlreadyLiked.incrementAndGet()
-                    BotTelemetry.statusText = "Déjà liké → suivant"
+                    BotTelemetry.statusText = "$labelPrefix : déjà liké"
                     updateOverlayUi()
-                    finishShortAndNext()
+                    onAlreadyLiked()
                 } else {
-                    performTap(likeX, likeY) {
-                        val likes = BotTelemetry.likesCount.incrementAndGet()
-                        BotTelemetry.statusText = "Short liké (#$likes)"
-                        updateOverlayUi()
-                        handler.postDelayed({ finishShortAndNext() }, cfg.postLikeDelayMs.coerceIn(150L, 900L))
-                    }
+                    doFirstTap()
                 }
             }
         } else {
-            performTap(likeX, likeY) {
-                val likes = BotTelemetry.likesCount.incrementAndGet()
-                BotTelemetry.statusText = "Short liké (#$likes)"
-                updateOverlayUi()
-                handler.postDelayed({ finishShortAndNext() }, cfg.postLikeDelayMs.coerceIn(150L, 900L))
+            doFirstTap()
+        }
+    }
+
+    private fun stepShortsFeed(cfg: BotConfig, root: AccessibilityNodeInfo?, w: Int, h: Int) {
+        val likeX = w * cfg.likeXPercent / 100f
+        val likeY = h * cfg.likeYPercent / 100f
+        val currentHandle = extractShortHandle(root, w, h)
+
+        val finishShortAndNext = {
+            if (!abortIfOutsideAfree(cfg)) {
+                if (cfg.botMode == 1) {
+                    if (currentHandle != null && visitedProfiles.contains(currentHandle)) {
+                        BotTelemetry.log("Profil déjà visité ($currentHandle) → suivant")
+                        performScrollNext(w, h) {
+                            scheduleNextStep(randomWait(cfg).coerceAtMost(950L))
+                        }
+                    } else {
+                        if (currentHandle != null) {
+                            if (visitedProfiles.size > 400) visitedProfiles.clear()
+                            visitedProfiles.add(currentHandle)
+                        }
+                        BotTelemetry.profilesVisited.incrementAndGet()
+                        BotTelemetry.statusText = "Ouverture profil ${currentHandle ?: ""}"
+                        updateOverlayUi()
+                        profileTileIdx = 0
+                        profileVideosDone = 0
+                        profileConsecutiveLiked = 0
+                        profileGridScrolls = 0
+                        profileWaitRetries = 0
+                        val authorPos = findAuthorHandleCenter(root, w, h)
+                            ?: Pair(w * cfg.authorXPercent / 100f, h * cfg.authorYPercent / 100f)
+                        performTap(authorPos.first, authorPos.second) {
+                            currentStep = Step.PROFILE_GRID
+                            scheduleNextStep(1100L)
+                        }
+                    }
+                } else {
+                    performScrollNext(w, h) {
+                        val cap = (2750L - cfg.postLikeDelayMs - 260L).coerceAtLeast(350L)
+                        scheduleNextStep(randomWait(cfg).coerceAtMost(cap))
+                    }
+                }
             }
         }
+
+        likeWithVerification(
+            cfg = cfg,
+            root = root,
+            likeX = likeX,
+            likeY = likeY,
+            radiusX = 24,
+            radiusY = 26,
+            labelPrefix = "Short",
+            onAlreadyLiked = { finishShortAndNext() },
+            onDone = { _ -> finishShortAndNext() }
+        )
     }
 
     private fun stepProfileGrid(cfg: BotConfig, root: AccessibilityNodeInfo?, w: Int, h: Int) {
@@ -291,7 +419,7 @@ class AfreeBotService : AccessibilityService() {
 
         val reachedLimit = cfg.maxVideosPerProfile > 0 && profileVideosDone >= cfg.maxVideosPerProfile
         if (reachedLimit || profileConsecutiveLiked >= 2 || profileGridScrolls >= 6) {
-            exitProfileToShorts(w, h)
+            exitProfileToShorts(cfg, w, h)
             return
         }
 
@@ -300,19 +428,19 @@ class AfreeBotService : AccessibilityService() {
             BotTelemetry.statusText = "Scroll mur profil..."
             updateOverlayUi()
             performCustomSwipe(w * 0.5f, h * 0.78f, w * 0.5f, h * 0.34f, 400L) {
-                openCurrentProfileTile(w, h)
+                openCurrentProfileTile(cfg, w, h)
             }
         } else {
-            openCurrentProfileTile(w, h)
+            openCurrentProfileTile(cfg, w, h)
         }
     }
 
-    private fun openCurrentProfileTile(w: Int, h: Int) {
+    private fun openCurrentProfileTile(cfg: BotConfig, w: Int, h: Int) {
         val slot = profileTileIdx % 6
         val col = slot % 3
         val row = slot / 3
         val colsX = floatArrayOf(0.18f, 0.50f, 0.82f)
-        val rowsY = floatArrayOf(0.50f, 0.75f)
+        val rowsY = floatArrayOf(cfg.profileRow1YPercent / 100f, cfg.profileRow2YPercent / 100f)
         val tx = w * colsX[col]
         val ty = h * rowsY[row]
 
@@ -325,18 +453,17 @@ class AfreeBotService : AccessibilityService() {
     }
 
     private fun stepProfileShortPlayer(cfg: BotConfig, root: AccessibilityNodeInfo?, w: Int, h: Int) {
-        val likeX = w * cfg.likeXPercent / 100f
-        val likeY = h * cfg.likeYPercent / 100f
-
         if (isProfileWallVisible(root)) {
             BotTelemetry.log("Fin du mur profil → retour aux Shorts")
-            exitProfileToShorts(w, h)
+            exitProfileToShorts(cfg, w, h)
             return
         }
 
+        val likeX = w * cfg.likeXPercent / 100f
+        val likeY = h * cfg.likeYPercent / 100f
+
         val afterProfileShort = {
-            if (!BotTelemetry.botRunning) Unit
-            else {
+            if (!abortIfOutsideAfree(cfg)) {
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 profileTileIdx++
                 currentStep = Step.PROFILE_GRID
@@ -344,54 +471,34 @@ class AfreeBotService : AccessibilityService() {
             }
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), w, h) { isOrange, isWhiteProfileHeader ->
-                if (!BotTelemetry.botRunning) return@checkHeartOrWhiteHeader
-                val nowRoot = rootInActiveWindow
-                if (isProfileWallVisible(nowRoot) || (isWhiteProfileHeader && extractShortHandle(nowRoot, w, h) == null)) {
-                    BotTelemetry.log("Fin du mur profil → retour aux Shorts")
-                    exitProfileToShorts(w, h)
-                } else if (cfg.skipAlreadyLiked && isOrange) {
-                    BotTelemetry.skippedAlreadyLiked.incrementAndGet()
-                    profileConsecutiveLiked++
-                    profileVideosDone++
-                    BotTelemetry.statusText = "Profil : déjà liké"
-                    updateOverlayUi()
-                    afterProfileShort()
-                } else {
-                    performTap(likeX, likeY) {
-                        val likes = BotTelemetry.likesCount.incrementAndGet()
-                        profileConsecutiveLiked = 0
-                        profileVideosDone++
-                        BotTelemetry.statusText = "Profil liké (#$likes)"
-                        updateOverlayUi()
-                        handler.postDelayed({ afterProfileShort() }, cfg.postLikeDelayMs.coerceIn(150L, 900L))
-                    }
-                }
-            }
-        } else {
-            if (cfg.skipAlreadyLiked && isLikeNodeAlreadySelected(root, likeX.toInt(), likeY.toInt())) {
-                BotTelemetry.skippedAlreadyLiked.incrementAndGet()
+        likeWithVerification(
+            cfg = cfg,
+            root = root,
+            likeX = likeX,
+            likeY = likeY,
+            radiusX = 24,
+            radiusY = 26,
+            labelPrefix = "Profil",
+            onAlreadyLiked = {
                 profileConsecutiveLiked++
                 profileVideosDone++
                 afterProfileShort()
-            } else {
-                performTap(likeX, likeY) {
-                    BotTelemetry.likesCount.incrementAndGet()
-                    profileConsecutiveLiked = 0
-                    profileVideosDone++
-                    handler.postDelayed({ afterProfileShort() }, cfg.postLikeDelayMs.coerceIn(150L, 900L))
-                }
+            },
+            onDone = { likedNow ->
+                if (likedNow) profileConsecutiveLiked = 0
+                profileVideosDone++
+                afterProfileShort()
             }
-        }
+        )
     }
 
-    private fun exitProfileToShorts(w: Int, h: Int) {
+    private fun exitProfileToShorts(cfg: BotConfig, w: Int, h: Int) {
+        if (abortIfOutsideAfree(cfg)) return
         BotTelemetry.statusText = "Retour aux Shorts..."
         updateOverlayUi()
         performGlobalAction(GLOBAL_ACTION_BACK)
         handler.postDelayed({
-            if (!BotTelemetry.botRunning) return@postDelayed
+            if (abortIfOutsideAfree(cfg)) return@postDelayed
             currentStep = Step.SHORTS_FEED
             performScrollNext(w, h) {
                 scheduleNextStep(700L)
@@ -402,7 +509,7 @@ class AfreeBotService : AccessibilityService() {
     private fun stepVideosFeed(cfg: BotConfig, w: Int, h: Int) {
         BotTelemetry.statusText = "Ouverture vidéo..."
         updateOverlayUi()
-        performTap(w * 0.50f, h * 0.17f) {
+        performTap(w * cfg.videoCardXPercent / 100f, h * cfg.videoCardYPercent / 100f) {
             currentStep = Step.VIDEO_PLAYER
             scheduleNextStep(1000L)
         }
@@ -422,12 +529,11 @@ class AfreeBotService : AccessibilityService() {
         val likeY = h * cfg.videoLikeYPercent / 100f
 
         val returnAndNextVideo = {
-            if (!BotTelemetry.botRunning) Unit
-            else {
+            if (!abortIfOutsideAfree(cfg)) {
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 currentStep = Step.VIDEOS_FEED
                 handler.postDelayed({
-                    if (!BotTelemetry.botRunning) return@postDelayed
+                    if (abortIfOutsideAfree(cfg)) return@postDelayed
                     performCustomSwipe(w * 0.50f, h * 0.64f, w * 0.50f, h * 0.33f, 420L) {
                         scheduleNextStep(700L)
                     }
@@ -435,39 +541,17 @@ class AfreeBotService : AccessibilityService() {
             }
         }
 
-        if (cfg.skipAlreadyLiked && isLikeNodeAlreadySelected(root, likeX.toInt(), likeY.toInt())) {
-            BotTelemetry.skippedAlreadyLiked.incrementAndGet()
-            BotTelemetry.statusText = "Vidéo déjà likée"
-            updateOverlayUi()
-            returnAndNextVideo()
-            return
-        }
-
-        if (cfg.skipAlreadyLiked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), w, h, radiusY = 60) { isOrange, _ ->
-                if (!BotTelemetry.botRunning) return@checkHeartOrWhiteHeader
-                if (isOrange) {
-                    BotTelemetry.skippedAlreadyLiked.incrementAndGet()
-                    BotTelemetry.statusText = "Vidéo déjà likée"
-                    updateOverlayUi()
-                    returnAndNextVideo()
-                } else {
-                    performTap(likeX, likeY) {
-                        val likes = BotTelemetry.likesCount.incrementAndGet()
-                        BotTelemetry.statusText = "Vidéo likée (#$likes)"
-                        updateOverlayUi()
-                        handler.postDelayed({ returnAndNextVideo() }, cfg.postLikeDelayMs.coerceIn(150L, 900L))
-                    }
-                }
-            }
-        } else {
-            performTap(likeX, likeY) {
-                val likes = BotTelemetry.likesCount.incrementAndGet()
-                BotTelemetry.statusText = "Vidéo likée (#$likes)"
-                updateOverlayUi()
-                handler.postDelayed({ returnAndNextVideo() }, cfg.postLikeDelayMs.coerceIn(150L, 900L))
-            }
-        }
+        likeWithVerification(
+            cfg = cfg,
+            root = root,
+            likeX = likeX,
+            likeY = likeY,
+            radiusX = 42,
+            radiusY = 58,
+            labelPrefix = "Vidéo",
+            onAlreadyLiked = { returnAndNextVideo() },
+            onDone = { _ -> returnAndNextVideo() }
+        )
     }
 
     private fun extractShortHandle(root: AccessibilityNodeInfo?, w: Int, h: Int): String? {
@@ -566,8 +650,11 @@ class AfreeBotService : AccessibilityService() {
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
             n.getBoundsInScreen(rect)
-            val nearTarget = rect.contains(targetX, targetY) ||
-                (abs(rect.centerX() - targetX) < 85 && abs(rect.centerY() - targetY) < 85)
+            // Strict button-sized check only — ignores large container ViewGroups
+            val isButtonSized = rect.width() in 12..260 && rect.height() in 12..220
+            val nearTarget = isButtonSized &&
+                (rect.contains(targetX, targetY) ||
+                    (abs(rect.centerX() - targetX) < 85 && abs(rect.centerY() - targetY) < 85))
             if (nearTarget) {
                 val desc = (n.contentDescription?.toString() ?: "").lowercase()
                 val txt = (n.text?.toString() ?: "").lowercase()
@@ -588,7 +675,8 @@ class AfreeBotService : AccessibilityService() {
         cy: Int,
         screenW: Int,
         screenH: Int,
-        radiusY: Int = 38,
+        radiusX: Int = 24,
+        radiusY: Int = 26,
         callback: (isOrange: Boolean, isWhiteHeader: Boolean) -> Unit
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -611,14 +699,17 @@ class AfreeBotService : AccessibilityService() {
                                 hw.recycle()
                             }
                             if (softBmp != null) {
-                                val p1 = softBmp.getPixel((screenW * 0.20f).toInt().coerceIn(0, softBmp.width - 1), (screenH * 0.14f).toInt().coerceIn(0, softBmp.height - 1))
-                                val p2 = softBmp.getPixel((screenW * 0.80f).toInt().coerceIn(0, softBmp.width - 1), (screenH * 0.14f).toInt().coerceIn(0, softBmp.height - 1))
-                                isWhiteHeader = Color.red(p1) > 240 && Color.green(p1) > 240 && Color.blue(p1) > 240 &&
-                                    Color.red(p2) > 240 && Color.green(p2) > 240 && Color.blue(p2) > 240
+                                if (screenW > 10 && screenH > 10) {
+                                    val p1 = softBmp.getPixel((screenW * 0.20f).toInt().coerceIn(0, softBmp.width - 1), (screenH * 0.14f).toInt().coerceIn(0, softBmp.height - 1))
+                                    val p2 = softBmp.getPixel((screenW * 0.80f).toInt().coerceIn(0, softBmp.width - 1), (screenH * 0.14f).toInt().coerceIn(0, softBmp.height - 1))
+                                    isWhiteHeader = Color.red(p1) > 240 && Color.green(p1) > 240 && Color.blue(p1) > 240 &&
+                                        Color.red(p2) > 240 && Color.green(p2) > 240 && Color.blue(p2) > 240
+                                }
 
+                                // Vivid saturated AFree orange detection (eliminates false skin/warm-background skips)
                                 var orangeHits = 0
-                                val startX = (cx - 34).coerceAtLeast(0)
-                                val endX = (cx + 34).coerceAtMost(softBmp.width - 1)
+                                val startX = (cx - radiusX).coerceAtLeast(0)
+                                val endX = (cx + radiusX).coerceAtMost(softBmp.width - 1)
                                 val startY = (cy - radiusY).coerceAtLeast(0)
                                 val endY = (cy + radiusY).coerceAtMost(softBmp.height - 1)
                                 var y = startY
@@ -629,17 +720,17 @@ class AfreeBotService : AccessibilityService() {
                                         val r = Color.red(px)
                                         val g = Color.green(px)
                                         val b = Color.blue(px)
-                                        if (r >= 180 && g in 55..195 && b <= 115 && (r - b) >= 75 && (r - g) >= 25) {
+                                        if (r >= 205 && g in 55..175 && b <= 65 && (r - b) >= 135 && (r - g) >= 35) {
                                             orangeHits++
-                                            if (orangeHits >= 4) {
+                                            if (orangeHits >= 10) {
                                                 isOrange = true
                                                 break
                                             }
                                         }
-                                        x += 3
+                                        x += 2
                                     }
                                     if (isOrange) break
-                                    y += 3
+                                    y += 2
                                 }
                             }
                         } catch (_: Exception) {
@@ -663,7 +754,7 @@ class AfreeBotService : AccessibilityService() {
         }
     }
 
-    private fun tapTab(cfg: BotConfig, label: String, fallbackX: Int, fallbackY: Int) {
+    private fun tapTab(label: String, fallbackX: Int, fallbackY: Int) {
         val root = rootInActiveWindow
         val matches = root?.findAccessibilityNodeInfosByText(label)
         if (!matches.isNullOrEmpty()) {

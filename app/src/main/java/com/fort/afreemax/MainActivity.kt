@@ -66,12 +66,23 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etBlockedDomains: EditText
     private lateinit var etMinWaitMs: EditText
     private lateinit var etMaxWaitMs: EditText
+    private lateinit var etPostLikeDelayMs: EditText
     private lateinit var etMaxProfileVideos: EditText
     private lateinit var etSessionLimit: EditText
     private lateinit var etLikeX: EditText
     private lateinit var etLikeY: EditText
     private lateinit var etVideoLikeX: EditText
     private lateinit var etVideoLikeY: EditText
+    private lateinit var etShortsTabX: EditText
+    private lateinit var etShortsTabY: EditText
+    private lateinit var etVideosTabX: EditText
+    private lateinit var etVideosTabY: EditText
+    private lateinit var etVideoCardX: EditText
+    private lateinit var etVideoCardY: EditText
+    private lateinit var etAuthorX: EditText
+    private lateinit var etAuthorY: EditText
+    private lateinit var etProfileRow1Y: EditText
+    private lateinit var etProfileRow2Y: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,12 +111,23 @@ class MainActivity : AppCompatActivity() {
         etBlockedDomains = findViewById(R.id.etBlockedDomains)
         etMinWaitMs = findViewById(R.id.etMinWaitMs)
         etMaxWaitMs = findViewById(R.id.etMaxWaitMs)
+        etPostLikeDelayMs = findViewById(R.id.etPostLikeDelayMs)
         etMaxProfileVideos = findViewById(R.id.etMaxProfileVideos)
         etSessionLimit = findViewById(R.id.etSessionLimit)
         etLikeX = findViewById(R.id.etLikeX)
         etLikeY = findViewById(R.id.etLikeY)
         etVideoLikeX = findViewById(R.id.etVideoLikeX)
         etVideoLikeY = findViewById(R.id.etVideoLikeY)
+        etShortsTabX = findViewById(R.id.etShortsTabX)
+        etShortsTabY = findViewById(R.id.etShortsTabY)
+        etVideosTabX = findViewById(R.id.etVideosTabX)
+        etVideosTabY = findViewById(R.id.etVideosTabY)
+        etVideoCardX = findViewById(R.id.etVideoCardX)
+        etVideoCardY = findViewById(R.id.etVideoCardY)
+        etAuthorX = findViewById(R.id.etAuthorX)
+        etAuthorY = findViewById(R.id.etAuthorY)
+        etProfileRow1Y = findViewById(R.id.etProfileRow1Y)
+        etProfileRow2Y = findViewById(R.id.etProfileRow2Y)
 
         loadConfigIntoUi()
         requestNotificationsIfNeeded()
@@ -153,7 +175,30 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnSaveConfig).setOnClickListener {
             saveUiToConfig()
-            Toast.makeText(this, "Réglages enregistrés", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Réglages et positions enregistrés", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<Button>(R.id.btnResetPositions).setOnClickListener {
+            val prev = BotConfig.load(this)
+            val reset = prev.copy(
+                likeXPercent = 94,
+                likeYPercent = 64,
+                videoLikeXPercent = 35,
+                videoLikeYPercent = 45,
+                shortsXPercent = 17,
+                shortsYPercent = 89,
+                videosTabXPercent = 50,
+                videosTabYPercent = 89,
+                videoCardXPercent = 50,
+                videoCardYPercent = 17,
+                authorXPercent = 14,
+                authorYPercent = 83,
+                profileRow1YPercent = 50,
+                profileRow2YPercent = 75
+            )
+            BotConfig.save(this, reset)
+            loadConfigIntoUi()
+            Toast.makeText(this, "Positions par défaut restaurées", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -180,12 +225,23 @@ class MainActivity : AppCompatActivity() {
         etBlockedDomains.setText(cfg.blockedDomainsRaw)
         etMinWaitMs.setText(cfg.minWaitMs.toString())
         etMaxWaitMs.setText(cfg.maxWaitMs.toString())
+        etPostLikeDelayMs.setText(cfg.postLikeDelayMs.toString())
         etMaxProfileVideos.setText(cfg.maxVideosPerProfile.toString())
         etSessionLimit.setText(cfg.sessionLimit.toString())
         etLikeX.setText(cfg.likeXPercent.toString())
         etLikeY.setText(cfg.likeYPercent.toString())
         etVideoLikeX.setText(cfg.videoLikeXPercent.toString())
         etVideoLikeY.setText(cfg.videoLikeYPercent.toString())
+        etShortsTabX.setText(cfg.shortsXPercent.toString())
+        etShortsTabY.setText(cfg.shortsYPercent.toString())
+        etVideosTabX.setText(cfg.videosTabXPercent.toString())
+        etVideosTabY.setText(cfg.videosTabYPercent.toString())
+        etVideoCardX.setText(cfg.videoCardXPercent.toString())
+        etVideoCardY.setText(cfg.videoCardYPercent.toString())
+        etAuthorX.setText(cfg.authorXPercent.toString())
+        etAuthorY.setText(cfg.authorYPercent.toString())
+        etProfileRow1Y.setText(cfg.profileRow1YPercent.toString())
+        etProfileRow2Y.setText(cfg.profileRow2YPercent.toString())
     }
 
     private fun saveUiToConfig() {
@@ -205,11 +261,22 @@ class MainActivity : AppCompatActivity() {
             autoTapShorts = swTapShorts.isChecked,
             minWaitMs = minW,
             maxWaitMs = maxW,
+            postLikeDelayMs = (etPostLikeDelayMs.text.toString().toLongOrNull() ?: prev.postLikeDelayMs).coerceIn(300L, 1500L),
             maxVideosPerProfile = (etMaxProfileVideos.text.toString().toIntOrNull() ?: prev.maxVideosPerProfile).coerceAtLeast(0),
-            likeXPercent = (etLikeX.text.toString().toIntOrNull() ?: prev.likeXPercent).coerceIn(5, 98),
+            likeXPercent = (etLikeX.text.toString().toIntOrNull() ?: prev.likeXPercent).coerceIn(2, 98),
             likeYPercent = (etLikeY.text.toString().toIntOrNull() ?: prev.likeYPercent).coerceIn(5, 95),
-            videoLikeXPercent = (etVideoLikeX.text.toString().toIntOrNull() ?: prev.videoLikeXPercent).coerceIn(5, 95),
+            videoLikeXPercent = (etVideoLikeX.text.toString().toIntOrNull() ?: prev.videoLikeXPercent).coerceIn(2, 98),
             videoLikeYPercent = (etVideoLikeY.text.toString().toIntOrNull() ?: prev.videoLikeYPercent).coerceIn(5, 95),
+            shortsXPercent = (etShortsTabX.text.toString().toIntOrNull() ?: prev.shortsXPercent).coerceIn(2, 98),
+            shortsYPercent = (etShortsTabY.text.toString().toIntOrNull() ?: prev.shortsYPercent).coerceIn(5, 98),
+            videosTabXPercent = (etVideosTabX.text.toString().toIntOrNull() ?: prev.videosTabXPercent).coerceIn(2, 98),
+            videosTabYPercent = (etVideosTabY.text.toString().toIntOrNull() ?: prev.videosTabYPercent).coerceIn(5, 98),
+            videoCardXPercent = (etVideoCardX.text.toString().toIntOrNull() ?: prev.videoCardXPercent).coerceIn(5, 95),
+            videoCardYPercent = (etVideoCardY.text.toString().toIntOrNull() ?: prev.videoCardYPercent).coerceIn(5, 90),
+            authorXPercent = (etAuthorX.text.toString().toIntOrNull() ?: prev.authorXPercent).coerceIn(2, 95),
+            authorYPercent = (etAuthorY.text.toString().toIntOrNull() ?: prev.authorYPercent).coerceIn(5, 95),
+            profileRow1YPercent = (etProfileRow1Y.text.toString().toIntOrNull() ?: prev.profileRow1YPercent).coerceIn(20, 90),
+            profileRow2YPercent = (etProfileRow2Y.text.toString().toIntOrNull() ?: prev.profileRow2YPercent).coerceIn(25, 95),
             sessionLimit = (etSessionLimit.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
         )
         BotConfig.save(this, updated)

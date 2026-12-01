@@ -12,7 +12,7 @@ data class BotConfig(
     val autoTapShorts: Boolean = true,
     val minWaitMs: Long = 900L,
     val maxWaitMs: Long = 1800L,
-    val postLikeDelayMs: Long = 450L,
+    val postLikeDelayMs: Long = 500L,
     val likeXPercent: Int = 94,
     val likeYPercent: Int = 64,
     val videoLikeXPercent: Int = 35,
@@ -21,6 +21,12 @@ data class BotConfig(
     val shortsYPercent: Int = 89,
     val videosTabXPercent: Int = 50,
     val videosTabYPercent: Int = 89,
+    val videoCardXPercent: Int = 50,
+    val videoCardYPercent: Int = 17,
+    val authorXPercent: Int = 14,
+    val authorYPercent: Int = 83,
+    val profileRow1YPercent: Int = 50,
+    val profileRow2YPercent: Int = 75,
     val maxVideosPerProfile: Int = 6,
     val sessionLimit: Int = 0,
     val breakEveryVideos: Int = 0,
@@ -45,15 +51,21 @@ data class BotConfig(
                 autoTapShorts = p.getBoolean("autoTapShorts", true),
                 minWaitMs = p.getLong("minWaitMs", 900L).coerceIn(200L, 2600L),
                 maxWaitMs = p.getLong("maxWaitMs", 1800L).coerceIn(300L, 2700L),
-                postLikeDelayMs = p.getLong("postLikeDelayMs", 450L).coerceIn(150L, 1200L),
-                likeXPercent = p.getInt("likeXPercent", 94).coerceIn(5, 98),
+                postLikeDelayMs = p.getLong("postLikeDelayMs", 500L).coerceIn(300L, 1500L),
+                likeXPercent = p.getInt("likeXPercent", 94).coerceIn(2, 98),
                 likeYPercent = p.getInt("likeYPercent", 64).coerceIn(5, 95),
-                videoLikeXPercent = p.getInt("videoLikeXPercent", 35).coerceIn(5, 95),
+                videoLikeXPercent = p.getInt("videoLikeXPercent", 35).coerceIn(2, 98),
                 videoLikeYPercent = p.getInt("videoLikeYPercent", 45).coerceIn(5, 95),
                 shortsXPercent = p.getInt("shortsXPercent", 17).coerceIn(2, 98),
                 shortsYPercent = p.getInt("shortsYPercent", 89).coerceIn(5, 98),
-                videosTabXPercent = p.getInt("videosTabXPercent", 50).coerceIn(5, 95),
+                videosTabXPercent = p.getInt("videosTabXPercent", 50).coerceIn(2, 98),
                 videosTabYPercent = p.getInt("videosTabYPercent", 89).coerceIn(5, 98),
+                videoCardXPercent = p.getInt("videoCardXPercent", 50).coerceIn(5, 95),
+                videoCardYPercent = p.getInt("videoCardYPercent", 17).coerceIn(5, 90),
+                authorXPercent = p.getInt("authorXPercent", 14).coerceIn(2, 95),
+                authorYPercent = p.getInt("authorYPercent", 83).coerceIn(5, 95),
+                profileRow1YPercent = p.getInt("profileRow1YPercent", 50).coerceIn(20, 90),
+                profileRow2YPercent = p.getInt("profileRow2YPercent", 75).coerceIn(25, 95),
                 maxVideosPerProfile = p.getInt("maxVideosPerProfile", 6).coerceAtLeast(0),
                 sessionLimit = p.getInt("sessionLimit", 0).coerceAtLeast(0),
                 breakEveryVideos = p.getInt("breakEveryVideos", 0).coerceAtLeast(0),
@@ -80,6 +92,12 @@ data class BotConfig(
                 .putInt("shortsYPercent", cfg.shortsYPercent)
                 .putInt("videosTabXPercent", cfg.videosTabXPercent)
                 .putInt("videosTabYPercent", cfg.videosTabYPercent)
+                .putInt("videoCardXPercent", cfg.videoCardXPercent)
+                .putInt("videoCardYPercent", cfg.videoCardYPercent)
+                .putInt("authorXPercent", cfg.authorXPercent)
+                .putInt("authorYPercent", cfg.authorYPercent)
+                .putInt("profileRow1YPercent", cfg.profileRow1YPercent)
+                .putInt("profileRow2YPercent", cfg.profileRow2YPercent)
                 .putInt("maxVideosPerProfile", cfg.maxVideosPerProfile)
                 .putInt("sessionLimit", cfg.sessionLimit)
                 .putInt("breakEveryVideos", cfg.breakEveryVideos)
