@@ -23,7 +23,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="v1.2 Rapide · Vérif. like · Anti-profil &amp; arrêt sec vidéos"
+            android:text="v1.4 · Auto-calibré Marque &amp; DPI · Vidéo 1 par 1"
             android:textColor="#A1A1AA"
             android:textSize="13sp" />
 
@@ -61,6 +61,15 @@
                 android:layout_marginTop="4dp"
                 android:text="Appli cible : com.arround.afree"
                 android:textColor="#D4D4D8"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvDeviceProfile"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Calibration : détection marque &amp; DPI..."
+                android:textColor="#38BDF8"
                 android:textSize="12sp" />
 
             <TextView
@@ -864,7 +873,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
-                    android:text="Réinitialiser X/Y"
+                    android:text="Auto-calibrer (Marque &amp; DPI)"
                     android:textColor="#D4D4D8" />
             </LinearLayout>
         </LinearLayout>

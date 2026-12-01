@@ -39,22 +39,38 @@ data class BotConfig(
 
     companion object {
         private const val PREFS = "afreemax_prefs"
-        private const val CONFIG_VERSION = 3
+        private const val CONFIG_VERSION = 4
 
         fun load(ctx: Context): BotConfig {
             val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val savedVersion = p.getInt("configVersion", 1)
+            val dp = DeviceProfile.detect(ctx)
             if (savedVersion < CONFIG_VERSION) {
-                // Mise à niveau automatique vers les délais rapides v1.2 une seule fois
+                // Auto-calibration v1.4 selon la marque du téléphone et son DPI
                 p.edit()
                     .putInt("configVersion", CONFIG_VERSION)
-                    .putLong("minWaitMs", 180L)
-                    .putLong("maxWaitMs", 360L)
-                    .putLong("postLikeDelayMs", 280L)
+                    .putLong("minWaitMs", dp.minWaitMs)
+                    .putLong("maxWaitMs", dp.maxWaitMs)
+                    .putLong("postLikeDelayMs", dp.postLikeDelayMs)
+                    .putInt("likeXPercent", dp.shortLikeX)
+                    .putInt("likeYPercent", dp.shortLikeY)
+                    .putInt("videoLikeXPercent", dp.videoLikeX)
+                    .putInt("videoLikeYPercent", dp.videoLikeY)
+                    .putInt("shortsXPercent", dp.shortsTabX)
+                    .putInt("shortsYPercent", dp.shortsTabY)
+                    .putInt("videosTabXPercent", dp.videosTabX)
+                    .putInt("videosTabYPercent", dp.videosTabY)
+                    .putInt("videoCardXPercent", dp.videoCardX)
+                    .putInt("videoCardYPercent", dp.videoCardY)
+                    .putInt("authorXPercent", dp.authorX)
+                    .putInt("authorYPercent", dp.authorY)
+                    .putInt("profileRow1YPercent", dp.profileRow1Y)
+                    .putInt("profileRow2YPercent", dp.profileRow2Y)
                     .apply()
+                BotTelemetry.log("Auto-calibration : ${dp.summaryLabel()}")
             }
-            val minW = p.getLong("minWaitMs", 180L).coerceIn(100L, 2600L)
-            val maxW = p.getLong("maxWaitMs", 360L).coerceIn(minW.coerceAtLeast(150L), 2700L)
+            val minW = p.getLong("minWaitMs", dp.minWaitMs).coerceIn(100L, 2600L)
+            val maxW = p.getLong("maxWaitMs", dp.maxWaitMs).coerceIn(minW.coerceAtLeast(150L), 2700L)
             return BotConfig(
                 targetPackage = p.getString("targetPackage", "com.arround.afree") ?: "com.arround.afree",
                 blockedDomainsRaw = p.getString("blockedDomainsRaw", "afree-cloud.cfd") ?: "afree-cloud.cfd",
@@ -64,26 +80,53 @@ data class BotConfig(
                 autoTapShorts = p.getBoolean("autoTapShorts", true),
                 minWaitMs = minW,
                 maxWaitMs = maxW,
-                postLikeDelayMs = p.getLong("postLikeDelayMs", 280L).coerceIn(200L, 1500L),
-                likeXPercent = p.getInt("likeXPercent", 94).coerceIn(2, 98),
-                likeYPercent = p.getInt("likeYPercent", 64).coerceIn(5, 95),
-                videoLikeXPercent = p.getInt("videoLikeXPercent", 35).coerceIn(2, 98),
-                videoLikeYPercent = p.getInt("videoLikeYPercent", 45).coerceIn(5, 95),
-                shortsXPercent = p.getInt("shortsXPercent", 17).coerceIn(2, 98),
-                shortsYPercent = p.getInt("shortsYPercent", 89).coerceIn(5, 98),
-                videosTabXPercent = p.getInt("videosTabXPercent", 50).coerceIn(2, 98),
-                videosTabYPercent = p.getInt("videosTabYPercent", 89).coerceIn(5, 98),
-                videoCardXPercent = p.getInt("videoCardXPercent", 50).coerceIn(5, 95),
-                videoCardYPercent = p.getInt("videoCardYPercent", 17).coerceIn(5, 90),
-                authorXPercent = p.getInt("authorXPercent", 14).coerceIn(2, 95),
-                authorYPercent = p.getInt("authorYPercent", 83).coerceIn(5, 95),
-                profileRow1YPercent = p.getInt("profileRow1YPercent", 50).coerceIn(20, 90),
-                profileRow2YPercent = p.getInt("profileRow2YPercent", 75).coerceIn(25, 95),
+                postLikeDelayMs = p.getLong("postLikeDelayMs", dp.postLikeDelayMs).coerceIn(200L, 1500L),
+                likeXPercent = p.getInt("likeXPercent", dp.shortLikeX).coerceIn(2, 98),
+                likeYPercent = p.getInt("likeYPercent", dp.shortLikeY).coerceIn(5, 95),
+                videoLikeXPercent = p.getInt("videoLikeXPercent", dp.videoLikeX).coerceIn(2, 98),
+                videoLikeYPercent = p.getInt("videoLikeYPercent", dp.videoLikeY).coerceIn(5, 95),
+                shortsXPercent = p.getInt("shortsXPercent", dp.shortsTabX).coerceIn(2, 98),
+                shortsYPercent = p.getInt("shortsYPercent", dp.shortsTabY).coerceIn(5, 98),
+                videosTabXPercent = p.getInt("videosTabXPercent", dp.videosTabX).coerceIn(2, 98),
+                videosTabYPercent = p.getInt("videosTabYPercent", dp.videosTabY).coerceIn(5, 98),
+                videoCardXPercent = p.getInt("videoCardXPercent", dp.videoCardX).coerceIn(5, 95),
+                videoCardYPercent = p.getInt("videoCardYPercent", dp.videoCardY).coerceIn(5, 90),
+                authorXPercent = p.getInt("authorXPercent", dp.authorX).coerceIn(2, 95),
+                authorYPercent = p.getInt("authorYPercent", dp.authorY).coerceIn(5, 95),
+                profileRow1YPercent = p.getInt("profileRow1YPercent", dp.profileRow1Y).coerceIn(20, 90),
+                profileRow2YPercent = p.getInt("profileRow2YPercent", dp.profileRow2Y).coerceIn(25, 95),
                 maxVideosPerProfile = p.getInt("maxVideosPerProfile", 6).coerceAtLeast(0),
                 sessionLimit = p.getInt("sessionLimit", 0).coerceAtLeast(0),
                 breakEveryVideos = p.getInt("breakEveryVideos", 0).coerceAtLeast(0),
                 breakDurationSec = p.getInt("breakDurationSec", 30).coerceAtLeast(5)
             )
+        }
+
+        fun resetToDeviceCalibration(ctx: Context): BotConfig {
+            val prev = load(ctx)
+            val dp = DeviceProfile.detect(ctx)
+            val calibrated = prev.copy(
+                minWaitMs = dp.minWaitMs,
+                maxWaitMs = dp.maxWaitMs,
+                postLikeDelayMs = dp.postLikeDelayMs,
+                likeXPercent = dp.shortLikeX,
+                likeYPercent = dp.shortLikeY,
+                videoLikeXPercent = dp.videoLikeX,
+                videoLikeYPercent = dp.videoLikeY,
+                shortsXPercent = dp.shortsTabX,
+                shortsYPercent = dp.shortsTabY,
+                videosTabXPercent = dp.videosTabX,
+                videosTabYPercent = dp.videosTabY,
+                videoCardXPercent = dp.videoCardX,
+                videoCardYPercent = dp.videoCardY,
+                authorXPercent = dp.authorX,
+                authorYPercent = dp.authorY,
+                profileRow1YPercent = dp.profileRow1Y,
+                profileRow2YPercent = dp.profileRow2Y
+            )
+            save(ctx, calibrated)
+            BotTelemetry.log("Calibration appliquée : ${dp.summaryLabel()}")
+            return calibrated
         }
 
         fun save(ctx: Context, cfg: BotConfig) {

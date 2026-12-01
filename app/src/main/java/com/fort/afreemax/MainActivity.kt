@@ -46,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvAccessStatus: TextView
     private lateinit var tvVpnStatus: TextView
     private lateinit var tvTargetPackage: TextView
+    private lateinit var tvDeviceProfile: TextView
     private lateinit var tvBotState: TextView
     private lateinit var tvLikesCount: TextView
     private lateinit var tvSkippedCount: TextView
@@ -91,6 +92,7 @@ class MainActivity : AppCompatActivity() {
         tvAccessStatus = findViewById(R.id.tvAccessStatus)
         tvVpnStatus = findViewById(R.id.tvVpnStatus)
         tvTargetPackage = findViewById(R.id.tvTargetPackage)
+        tvDeviceProfile = findViewById(R.id.tvDeviceProfile)
         tvBotState = findViewById(R.id.tvBotState)
         tvLikesCount = findViewById(R.id.tvLikesCount)
         tvSkippedCount = findViewById(R.id.tvSkippedCount)
@@ -179,26 +181,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btnResetPositions).setOnClickListener {
-            val prev = BotConfig.load(this)
-            val reset = prev.copy(
-                likeXPercent = 94,
-                likeYPercent = 64,
-                videoLikeXPercent = 35,
-                videoLikeYPercent = 45,
-                shortsXPercent = 17,
-                shortsYPercent = 89,
-                videosTabXPercent = 50,
-                videosTabYPercent = 89,
-                videoCardXPercent = 50,
-                videoCardYPercent = 17,
-                authorXPercent = 14,
-                authorYPercent = 83,
-                profileRow1YPercent = 50,
-                profileRow2YPercent = 75
-            )
-            BotConfig.save(this, reset)
+            BotConfig.resetToDeviceCalibration(this)
             loadConfigIntoUi()
-            Toast.makeText(this, "Positions par défaut restaurées", Toast.LENGTH_SHORT).show()
+            val dp = DeviceProfile.detect(this)
+            Toast.makeText(this, "Auto-calibré : ${dp.summaryLabel()}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -392,6 +378,7 @@ class MainActivity : AppCompatActivity() {
         tvAccessStatus.text = if (accOk) "Accessibilité : active" else "Accessibilité : inactive (à activer)"
         tvAccessStatus.setTextColor(if (accOk) 0xFF34D399.toInt() else 0xFFFBBF24.toInt())
         tvTargetPackage.text = "Appli cible : ${cfg.targetPackage}"
+        tvDeviceProfile.text = "Calibration auto : ${DeviceProfile.detect(this).summaryLabel()}"
 
         tvVpnStatus.text = if (BotTelemetry.vpnRunning) {
             "Bloqueur médias VPN : ACTIF (${BotTelemetry.blockedDnsCount.get()} coupés)"
