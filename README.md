@@ -1,7 +1,7 @@
-# AfreeMax — Application Indépendante Finale
+# AfreeMax v1.2 — Application Indépendante Rapide
 
 Application Android autonome (`com.fort.afreemax`) installable **à côté** de votre ancienne appli :
 1. **Bloqueur VPN local sans root (`VpnService`)** ciblant uniquement `com.arround.afree` : bloque `afree-cloud.cfd`.
-2. **Vérification stricte après clic + 2e essai automatique** : confirme que le cœur est bien devenu orange avant de passer à la vidéo suivante (sinon clique une 2e fois).
-3. **Pause automatique hors d'AFree** : dès que vous sortez d'AFree, le bot s'arrête/met en pause immédiatement.
-4. **Réglage complet de toutes les positions X/Y (%)** directement dans l'application.
+2. **Shorts ultra-rapide + vérification** : enchaîne les Shorts en ~1s tout en confirmant chaque cœur orange (2e clic si besoin).
+3. **Onglet Vidéos précis sans inertie** : appuie en haut de la miniature (évite le profil auteur), attend l'ouverture réelle du lecteur, détecte dynamiquement le cœur et glisse à arrêt sec (zéro vidéo sautée).
+4. **Pause automatique hors d'AFree** et **positions X/Y (%) réglables** directement dans l'application.

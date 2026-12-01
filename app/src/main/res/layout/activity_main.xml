@@ -23,7 +23,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Vérif. like + 2e clic · Pause auto hors appli · Positions réglables"
+            android:text="v1.2 Rapide · Vérif. like · Anti-profil &amp; arrêt sec vidéos"
             android:textColor="#A1A1AA"
             android:textSize="13sp" />
 
@@ -256,7 +256,7 @@
                 android:id="@+id/rbModeShortsFast"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="1. Shorts rapide (≤ 3 s, anti déjà-liké)"
+                android:text="1. Shorts ultra-rapide (~1 s, vérif. cœur)"
                 android:textColor="#F4F4F5" />
 
             <RadioButton
@@ -264,14 +264,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:text="2. Shorts + Profil créateur (like les Shorts du mur)"
+                android:text="2. Shorts + Profil créateur (mur rapide)"
                 android:textColor="#F4F4F5" />
 
             <RadioButton
                 android:id="@+id/rbModeVideos"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="3. Onglet Vidéos (ouvre → like → retour → suivant)"
+                android:text="3. Onglet Vidéos (précis, anti-profil, zéro saut)"
                 android:textColor="#F4F4F5" />
         </RadioGroup>
 

@@ -10,9 +10,9 @@ data class BotConfig(
     val blockMediaWithVpn: Boolean = true,
     val skipAlreadyLiked: Boolean = true,
     val autoTapShorts: Boolean = true,
-    val minWaitMs: Long = 900L,
-    val maxWaitMs: Long = 1800L,
-    val postLikeDelayMs: Long = 500L,
+    val minWaitMs: Long = 180L,
+    val maxWaitMs: Long = 360L,
+    val postLikeDelayMs: Long = 280L,
     val likeXPercent: Int = 94,
     val likeYPercent: Int = 64,
     val videoLikeXPercent: Int = 35,
@@ -39,9 +39,22 @@ data class BotConfig(
 
     companion object {
         private const val PREFS = "afreemax_prefs"
+        private const val CONFIG_VERSION = 3
 
         fun load(ctx: Context): BotConfig {
             val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val savedVersion = p.getInt("configVersion", 1)
+            if (savedVersion < CONFIG_VERSION) {
+                // Mise à niveau automatique vers les délais rapides v1.2 une seule fois
+                p.edit()
+                    .putInt("configVersion", CONFIG_VERSION)
+                    .putLong("minWaitMs", 180L)
+                    .putLong("maxWaitMs", 360L)
+                    .putLong("postLikeDelayMs", 280L)
+                    .apply()
+            }
+            val minW = p.getLong("minWaitMs", 180L).coerceIn(100L, 2600L)
+            val maxW = p.getLong("maxWaitMs", 360L).coerceIn(minW.coerceAtLeast(150L), 2700L)
             return BotConfig(
                 targetPackage = p.getString("targetPackage", "com.arround.afree") ?: "com.arround.afree",
                 blockedDomainsRaw = p.getString("blockedDomainsRaw", "afree-cloud.cfd") ?: "afree-cloud.cfd",
@@ -49,9 +62,9 @@ data class BotConfig(
                 blockMediaWithVpn = p.getBoolean("blockMediaWithVpn", true),
                 skipAlreadyLiked = p.getBoolean("skipAlreadyLiked", true),
                 autoTapShorts = p.getBoolean("autoTapShorts", true),
-                minWaitMs = p.getLong("minWaitMs", 900L).coerceIn(200L, 2600L),
-                maxWaitMs = p.getLong("maxWaitMs", 1800L).coerceIn(300L, 2700L),
-                postLikeDelayMs = p.getLong("postLikeDelayMs", 500L).coerceIn(300L, 1500L),
+                minWaitMs = minW,
+                maxWaitMs = maxW,
+                postLikeDelayMs = p.getLong("postLikeDelayMs", 280L).coerceIn(200L, 1500L),
                 likeXPercent = p.getInt("likeXPercent", 94).coerceIn(2, 98),
                 likeYPercent = p.getInt("likeYPercent", 64).coerceIn(5, 95),
                 videoLikeXPercent = p.getInt("videoLikeXPercent", 35).coerceIn(2, 98),
@@ -75,6 +88,7 @@ data class BotConfig(
 
         fun save(ctx: Context, cfg: BotConfig) {
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt("configVersion", CONFIG_VERSION)
                 .putString("targetPackage", cfg.targetPackage)
                 .putString("blockedDomainsRaw", cfg.blockedDomainsRaw)
                 .putInt("botMode", cfg.botMode)
