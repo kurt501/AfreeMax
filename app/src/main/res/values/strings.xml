@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AfreeMax</string>
+    <string name="accessibility_service_label">AfreeMax — Bot Complet</string>
+    <string name="accessibility_service_description">Automatise les likes Shorts, Profils créateurs et Vidéos sur AFree avec blocage médias VPN.</string>
+</resources>

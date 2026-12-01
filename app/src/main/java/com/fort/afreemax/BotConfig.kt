@@ -1,0 +1,116 @@
+package com.fort.afreemax
+
+import android.content.Context
+import java.util.concurrent.atomic.AtomicInteger
+
+data class BotConfig(
+    val targetPackage: String = "com.arround.afree",
+    val blockedDomainsRaw: String = "afree-cloud.cfd",
+    val botMode: Int = 1, // 0=Shorts rapide, 1=Shorts+Profil, 2=Onglet Vidéos
+    val blockMediaWithVpn: Boolean = true,
+    val skipAlreadyLiked: Boolean = true,
+    val autoTapShorts: Boolean = true,
+    val minWaitMs: Long = 900L,
+    val maxWaitMs: Long = 1800L,
+    val postLikeDelayMs: Long = 450L,
+    val likeXPercent: Int = 94,
+    val likeYPercent: Int = 64,
+    val videoLikeXPercent: Int = 35,
+    val videoLikeYPercent: Int = 45,
+    val shortsXPercent: Int = 17,
+    val shortsYPercent: Int = 89,
+    val videosTabXPercent: Int = 50,
+    val videosTabYPercent: Int = 89,
+    val maxVideosPerProfile: Int = 6,
+    val sessionLimit: Int = 0,
+    val breakEveryVideos: Int = 0,
+    val breakDurationSec: Int = 30
+) {
+    fun blockedDomainsList(): List<String> =
+        blockedDomainsRaw.split(',', ';', '\n')
+            .map { it.trim().lowercase().removePrefix("*.") }
+            .filter { it.isNotEmpty() }
+
+    companion object {
+        private const val PREFS = "afreemax_prefs"
+
+        fun load(ctx: Context): BotConfig {
+            val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            return BotConfig(
+                targetPackage = p.getString("targetPackage", "com.arround.afree") ?: "com.arround.afree",
+                blockedDomainsRaw = p.getString("blockedDomainsRaw", "afree-cloud.cfd") ?: "afree-cloud.cfd",
+                botMode = p.getInt("botMode", 1).coerceIn(0, 2),
+                blockMediaWithVpn = p.getBoolean("blockMediaWithVpn", true),
+                skipAlreadyLiked = p.getBoolean("skipAlreadyLiked", true),
+                autoTapShorts = p.getBoolean("autoTapShorts", true),
+                minWaitMs = p.getLong("minWaitMs", 900L).coerceIn(200L, 2600L),
+                maxWaitMs = p.getLong("maxWaitMs", 1800L).coerceIn(300L, 2700L),
+                postLikeDelayMs = p.getLong("postLikeDelayMs", 450L).coerceIn(150L, 1200L),
+                likeXPercent = p.getInt("likeXPercent", 94).coerceIn(5, 98),
+                likeYPercent = p.getInt("likeYPercent", 64).coerceIn(5, 95),
+                videoLikeXPercent = p.getInt("videoLikeXPercent", 35).coerceIn(5, 95),
+                videoLikeYPercent = p.getInt("videoLikeYPercent", 45).coerceIn(5, 95),
+                shortsXPercent = p.getInt("shortsXPercent", 17).coerceIn(2, 98),
+                shortsYPercent = p.getInt("shortsYPercent", 89).coerceIn(5, 98),
+                videosTabXPercent = p.getInt("videosTabXPercent", 50).coerceIn(5, 95),
+                videosTabYPercent = p.getInt("videosTabYPercent", 89).coerceIn(5, 98),
+                maxVideosPerProfile = p.getInt("maxVideosPerProfile", 6).coerceAtLeast(0),
+                sessionLimit = p.getInt("sessionLimit", 0).coerceAtLeast(0),
+                breakEveryVideos = p.getInt("breakEveryVideos", 0).coerceAtLeast(0),
+                breakDurationSec = p.getInt("breakDurationSec", 30).coerceAtLeast(5)
+            )
+        }
+
+        fun save(ctx: Context, cfg: BotConfig) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("targetPackage", cfg.targetPackage)
+                .putString("blockedDomainsRaw", cfg.blockedDomainsRaw)
+                .putInt("botMode", cfg.botMode)
+                .putBoolean("blockMediaWithVpn", cfg.blockMediaWithVpn)
+                .putBoolean("skipAlreadyLiked", cfg.skipAlreadyLiked)
+                .putBoolean("autoTapShorts", cfg.autoTapShorts)
+                .putLong("minWaitMs", cfg.minWaitMs)
+                .putLong("maxWaitMs", cfg.maxWaitMs)
+                .putLong("postLikeDelayMs", cfg.postLikeDelayMs)
+                .putInt("likeXPercent", cfg.likeXPercent)
+                .putInt("likeYPercent", cfg.likeYPercent)
+                .putInt("videoLikeXPercent", cfg.videoLikeXPercent)
+                .putInt("videoLikeYPercent", cfg.videoLikeYPercent)
+                .putInt("shortsXPercent", cfg.shortsXPercent)
+                .putInt("shortsYPercent", cfg.shortsYPercent)
+                .putInt("videosTabXPercent", cfg.videosTabXPercent)
+                .putInt("videosTabYPercent", cfg.videosTabYPercent)
+                .putInt("maxVideosPerProfile", cfg.maxVideosPerProfile)
+                .putInt("sessionLimit", cfg.sessionLimit)
+                .putInt("breakEveryVideos", cfg.breakEveryVideos)
+                .putInt("breakDurationSec", cfg.breakDurationSec)
+                .apply()
+        }
+    }
+}
+
+object BotTelemetry {
+    @Volatile var botRunning: Boolean = false
+    @Volatile var vpnRunning: Boolean = false
+    val likesCount = AtomicInteger(0)
+    val skippedAlreadyLiked = AtomicInteger(0)
+    val profilesVisited = AtomicInteger(0)
+    val blockedDnsCount = AtomicInteger(0)
+    @Volatile var statusText: String = "Arrêté"
+
+    private val lock = Any()
+    private val logLines = ArrayDeque<String>(60)
+
+    fun log(msg: String) {
+        synchronized(lock) {
+            val ts = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                .format(java.util.Date())
+            if (logLines.size >= 50) logLines.removeFirst()
+            logLines.addLast("[$ts] $msg")
+        }
+    }
+
+    fun readLogs(): String = synchronized(lock) {
+        if (logLines.isEmpty()) "Prêt." else logLines.reversed().joinToString("\n")
+    }
+}
