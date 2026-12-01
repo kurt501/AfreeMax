@@ -13,9 +13,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
 import android.view.accessibility.AccessibilityManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
@@ -43,10 +45,27 @@ class MainActivity : AppCompatActivity() {
         else Toast.makeText(this, "Permission VPN refusée", Toast.LENGTH_SHORT).show()
     }
 
+    private lateinit var tvAuthStatusBadge: TextView
+    private lateinit var tvDeviceIdInfo: TextView
+    private lateinit var llAuthFormContainer: LinearLayout
+    private lateinit var btnAuthModeLogin: Button
+    private lateinit var btnAuthModeRegister: Button
+    private lateinit var etAuthEmail: EditText
+    private lateinit var etAuthFacebook: EditText
+    private lateinit var etAuthPassword: EditText
+    private lateinit var btnAuthSubmit: Button
+    private lateinit var tvAuthFeedback: TextView
+    private lateinit var btnAuthVerifyRefresh: Button
+    private lateinit var btnAuthResendEmail: Button
+    private lateinit var btnAuthLogout: Button
+    private var authIsRegisterMode = false
+    private var lastAuthSilentSyncMs = 0L
+
     private lateinit var tvAccessStatus: TextView
     private lateinit var tvVpnStatus: TextView
     private lateinit var tvTargetPackage: TextView
     private lateinit var tvDeviceProfile: TextView
+    private lateinit var tvAiVision: TextView
     private lateinit var tvBotState: TextView
     private lateinit var tvLikesCount: TextView
     private lateinit var tvSkippedCount: TextView
@@ -55,6 +74,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLogs: TextView
     private lateinit var btnToggleVpn: Button
     private lateinit var btnStartBot: Button
+    private lateinit var btnToggleManualCoords: Button
+    private lateinit var llManualCoords: LinearLayout
 
     private lateinit var rgMode: RadioGroup
     private lateinit var rbModeShortsFast: RadioButton
@@ -63,6 +84,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var swBlockMedia: SwitchMaterial
     private lateinit var swSkipAlreadyLiked: SwitchMaterial
+    private lateinit var swVisionAi: SwitchMaterial
     private lateinit var swTapShorts: SwitchMaterial
     private lateinit var etBlockedDomains: EditText
     private lateinit var etMinWaitMs: EditText
@@ -89,10 +111,25 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        tvAuthStatusBadge = findViewById(R.id.tvAuthStatusBadge)
+        tvDeviceIdInfo = findViewById(R.id.tvDeviceIdInfo)
+        llAuthFormContainer = findViewById(R.id.llAuthFormContainer)
+        btnAuthModeLogin = findViewById(R.id.btnAuthModeLogin)
+        btnAuthModeRegister = findViewById(R.id.btnAuthModeRegister)
+        etAuthEmail = findViewById(R.id.etAuthEmail)
+        etAuthFacebook = findViewById(R.id.etAuthFacebook)
+        etAuthPassword = findViewById(R.id.etAuthPassword)
+        btnAuthSubmit = findViewById(R.id.btnAuthSubmit)
+        tvAuthFeedback = findViewById(R.id.tvAuthFeedback)
+        btnAuthVerifyRefresh = findViewById(R.id.btnAuthVerifyRefresh)
+        btnAuthResendEmail = findViewById(R.id.btnAuthResendEmail)
+        btnAuthLogout = findViewById(R.id.btnAuthLogout)
+
         tvAccessStatus = findViewById(R.id.tvAccessStatus)
         tvVpnStatus = findViewById(R.id.tvVpnStatus)
         tvTargetPackage = findViewById(R.id.tvTargetPackage)
         tvDeviceProfile = findViewById(R.id.tvDeviceProfile)
+        tvAiVision = findViewById(R.id.tvAiVision)
         tvBotState = findViewById(R.id.tvBotState)
         tvLikesCount = findViewById(R.id.tvLikesCount)
         tvSkippedCount = findViewById(R.id.tvSkippedCount)
@@ -101,6 +138,8 @@ class MainActivity : AppCompatActivity() {
         tvLogs = findViewById(R.id.tvLogs)
         btnToggleVpn = findViewById(R.id.btnToggleVpn)
         btnStartBot = findViewById(R.id.btnStartBot)
+        btnToggleManualCoords = findViewById(R.id.btnToggleManualCoords)
+        llManualCoords = findViewById(R.id.llManualCoords)
 
         rgMode = findViewById(R.id.rgMode)
         rbModeShortsFast = findViewById(R.id.rbModeShortsFast)
@@ -109,6 +148,7 @@ class MainActivity : AppCompatActivity() {
 
         swBlockMedia = findViewById(R.id.swBlockMedia)
         swSkipAlreadyLiked = findViewById(R.id.swSkipAlreadyLiked)
+        swVisionAi = findViewById(R.id.swVisionAi)
         swTapShorts = findViewById(R.id.swTapShorts)
         etBlockedDomains = findViewById(R.id.etBlockedDomains)
         etMinWaitMs = findViewById(R.id.etMinWaitMs)
@@ -133,10 +173,25 @@ class MainActivity : AppCompatActivity() {
 
         loadConfigIntoUi()
         requestNotificationsIfNeeded()
+        setupAuthUiHandlers()
+
+        btnToggleManualCoords.setOnClickListener {
+            val showing = llManualCoords.visibility == View.VISIBLE
+            llManualCoords.visibility = if (showing) View.GONE else View.VISIBLE
+            btnToggleManualCoords.text = if (showing) {
+                "Afficher calibrage manuel X/Y (secours si IA coupée)"
+            } else {
+                "Masquer calibrage manuel X/Y"
+            }
+        }
 
         findViewById<Button>(R.id.btnPickApp).setOnClickListener { showAppPickerDialog() }
 
         btnToggleVpn.setOnClickListener {
+            if (!FirebaseLicenseClient.isAccessAllowedLocally(this)) {
+                Toast.makeText(this, "Connectez un compte approuvé ci-dessus", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             saveUiToConfig()
             if (BotTelemetry.vpnRunning) {
                 startService(Intent(this, AfreeMaxVpnService::class.java).apply {
@@ -148,6 +203,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnStartBot.setOnClickListener {
+            if (!FirebaseLicenseClient.isAccessAllowedLocally(this)) {
+                Toast.makeText(this, "Accès refusé : compte non approuvé ou expiré", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             saveUiToConfig()
             val svc = AfreeBotService.instance
             if (svc == null || !isAccessibilityEnabled()) {
@@ -177,7 +236,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnSaveConfig).setOnClickListener {
             saveUiToConfig()
-            Toast.makeText(this, "Réglages et positions enregistrés", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Réglages enregistrés", Toast.LENGTH_SHORT).show()
         }
 
         findViewById<Button>(R.id.btnResetPositions).setOnClickListener {
@@ -191,6 +250,14 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         uiHandler.post(refreshTick)
+        val snap = FirebaseLicenseClient.currentSnapshot(this)
+        if (snap.gate != LicenseGateState.LOGGED_OUT && android.os.SystemClock.elapsedRealtime() - lastAuthSilentSyncMs > 15_000L) {
+            lastAuthSilentSyncMs = android.os.SystemClock.elapsedRealtime()
+            Thread {
+                val res = FirebaseLicenseClient.refreshLicense(applicationContext)
+                uiHandler.post { renderAuthState(res) }
+            }.start()
+        }
     }
 
     override fun onPause() {
@@ -207,6 +274,7 @@ class MainActivity : AppCompatActivity() {
         }
         swBlockMedia.isChecked = cfg.blockMediaWithVpn
         swSkipAlreadyLiked.isChecked = cfg.skipAlreadyLiked
+        swVisionAi.isChecked = cfg.enableVisionAi
         swTapShorts.isChecked = cfg.autoTapShorts
         etBlockedDomains.setText(cfg.blockedDomainsRaw)
         etMinWaitMs.setText(cfg.minWaitMs.toString())
@@ -244,6 +312,7 @@ class MainActivity : AppCompatActivity() {
             blockedDomainsRaw = etBlockedDomains.text.toString().ifBlank { "afree-cloud.cfd" },
             blockMediaWithVpn = swBlockMedia.isChecked,
             skipAlreadyLiked = swSkipAlreadyLiked.isChecked,
+            enableVisionAi = swVisionAi.isChecked,
             autoTapShorts = swTapShorts.isChecked,
             minWaitMs = minW,
             maxWaitMs = maxW,
@@ -372,13 +441,182 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun setupAuthUiHandlers() {
+        tvDeviceIdInfo.text = "Appareil : ${FirebaseLicenseClient.getDeviceModelLabel()} (${FirebaseLicenseClient.getDeviceId(this)})"
+        val updateModeVisuals = {
+            etAuthFacebook.visibility = if (authIsRegisterMode) View.VISIBLE else View.GONE
+            btnAuthSubmit.text = if (authIsRegisterMode) "CRÉER UN COMPTE" else "SE CONNECTER"
+            btnAuthModeLogin.setTextColor(if (!authIsRegisterMode) 0xFFF59E0B.toInt() else 0xFFA1A1AA.toInt())
+            btnAuthModeRegister.setTextColor(if (authIsRegisterMode) 0xFFF59E0B.toInt() else 0xFFA1A1AA.toInt())
+        }
+        updateModeVisuals()
+
+        btnAuthModeLogin.setOnClickListener {
+            authIsRegisterMode = false
+            tvAuthFeedback.visibility = View.GONE
+            updateModeVisuals()
+        }
+        btnAuthModeRegister.setOnClickListener {
+            authIsRegisterMode = true
+            tvAuthFeedback.visibility = View.GONE
+            updateModeVisuals()
+        }
+
+        btnAuthSubmit.setOnClickListener {
+            val snap = FirebaseLicenseClient.currentSnapshot(this)
+            if (snap.gate == LicenseGateState.NEEDS_FACEBOOK_LINK) {
+                val fb = etAuthFacebook.text.toString()
+                btnAuthSubmit.isEnabled = false
+                Thread {
+                    val res = FirebaseLicenseClient.submitFacebookProfileAndBind(applicationContext, fb)
+                    uiHandler.post {
+                        btnAuthSubmit.isEnabled = true
+                        renderAuthState(res)
+                    }
+                }.start()
+                return@setOnClickListener
+            }
+
+            val email = etAuthEmail.text.toString()
+            val fb = etAuthFacebook.text.toString()
+            val pwd = etAuthPassword.text.toString()
+            btnAuthSubmit.isEnabled = false
+            tvAuthFeedback.visibility = View.GONE
+            Thread {
+                val res = if (authIsRegisterMode) {
+                    FirebaseLicenseClient.register(applicationContext, email, fb, pwd)
+                } else {
+                    FirebaseLicenseClient.signIn(applicationContext, email, pwd)
+                }
+                uiHandler.post {
+                    btnAuthSubmit.isEnabled = true
+                    renderAuthState(res)
+                    if (res.gate == LicenseGateState.EMAIL_NOT_VERIFIED) {
+                        showAuthMessage("E-mail de confirmation envoyé ! Cliquez sur le lien reçu puis sur « Actualiser statut ».", isError = false)
+                    } else if (res.gate == LicenseGateState.ERROR) {
+                        showAuthMessage(res.message, isError = true)
+                    }
+                }
+            }.start()
+        }
+
+        btnAuthVerifyRefresh.setOnClickListener {
+            btnAuthVerifyRefresh.isEnabled = false
+            Thread {
+                val res = FirebaseLicenseClient.refreshLicense(applicationContext)
+                uiHandler.post {
+                    btnAuthVerifyRefresh.isEnabled = true
+                    renderAuthState(res)
+                    if (res.gate == LicenseGateState.ERROR) showAuthMessage(res.message, isError = true)
+                }
+            }.start()
+        }
+
+        btnAuthResendEmail.setOnClickListener {
+            btnAuthResendEmail.isEnabled = false
+            Thread {
+                val sent = FirebaseLicenseClient.sendVerificationEmail(applicationContext)
+                uiHandler.post {
+                    btnAuthResendEmail.isEnabled = true
+                    showAuthMessage(if (sent) "Lien de vérification renvoyé !" else "Patientez un instant avant de renvoyer.", isError = !sent)
+                }
+            }.start()
+        }
+
+        btnAuthLogout.setOnClickListener {
+            AfreeBotService.instance?.stopTask("Déconnexion")
+            FirebaseLicenseClient.logout(this)
+            tvAuthFeedback.visibility = View.GONE
+            renderAuthState(FirebaseLicenseClient.currentSnapshot(this))
+        }
+
+        renderAuthState(FirebaseLicenseClient.currentSnapshot(this))
+    }
+
+    private fun showAuthMessage(msg: String, isError: Boolean) {
+        tvAuthFeedback.text = msg
+        tvAuthFeedback.setTextColor(if (isError) 0xFFFCA5A5.toInt() else 0xFF34D399.toInt())
+        tvAuthFeedback.visibility = View.VISIBLE
+    }
+
+    private fun renderAuthState(snap: LicenseSnapshot) {
+        val allowed = snap.isBotAllowed() && FirebaseLicenseClient.isAccessAllowedLocally(this)
+        btnStartBot.isEnabled = allowed
+        btnStartBot.alpha = if (allowed) 1f else 0.45f
+        btnToggleVpn.isEnabled = allowed
+        btnToggleVpn.alpha = if (allowed) 1f else 0.45f
+
+        when (snap.gate) {
+            LicenseGateState.LOGGED_OUT -> {
+                tvAuthStatusBadge.text = "Compte : non connecté"
+                tvAuthStatusBadge.setTextColor(0xFFFBBF24.toInt())
+                llAuthFormContainer.visibility = View.VISIBLE
+                etAuthEmail.visibility = View.VISIBLE
+                etAuthPassword.visibility = View.VISIBLE
+                btnAuthVerifyRefresh.visibility = View.GONE
+                btnAuthResendEmail.visibility = View.GONE
+                btnAuthLogout.visibility = View.GONE
+            }
+            LicenseGateState.NEEDS_FACEBOOK_LINK -> {
+                tvAuthStatusBadge.text = "Finaliser : entrez votre lien Facebook"
+                tvAuthStatusBadge.setTextColor(0xFF38BDF8.toInt())
+                llAuthFormContainer.visibility = View.VISIBLE
+                etAuthEmail.visibility = View.GONE
+                etAuthPassword.visibility = View.GONE
+                etAuthFacebook.visibility = View.VISIBLE
+                btnAuthSubmit.text = "ENVOYER DEMANDE ADMIN"
+                btnAuthVerifyRefresh.visibility = View.GONE
+                btnAuthResendEmail.visibility = View.GONE
+                btnAuthLogout.visibility = View.VISIBLE
+            }
+            LicenseGateState.EMAIL_NOT_VERIFIED -> {
+                tvAuthStatusBadge.text = "E-mail non vérifié (${snap.email})"
+                tvAuthStatusBadge.setTextColor(0xFFFBBF24.toInt())
+                llAuthFormContainer.visibility = View.GONE
+                btnAuthVerifyRefresh.visibility = View.VISIBLE
+                btnAuthResendEmail.visibility = View.VISIBLE
+                btnAuthLogout.visibility = View.VISIBLE
+            }
+            LicenseGateState.APPROVED_ACTIVE -> {
+                tvAuthStatusBadge.text = "${snap.email} · ${snap.remainingLabel()}"
+                tvAuthStatusBadge.setTextColor(0xFF34D399.toInt())
+                llAuthFormContainer.visibility = View.GONE
+                btnAuthVerifyRefresh.visibility = View.VISIBLE
+                btnAuthResendEmail.visibility = View.GONE
+                btnAuthLogout.visibility = View.VISIBLE
+            }
+            LicenseGateState.PENDING_APPROVAL -> {
+                tvAuthStatusBadge.text = "${snap.email} · En attente d'approbation Admin"
+                tvAuthStatusBadge.setTextColor(0xFFFBBF24.toInt())
+                llAuthFormContainer.visibility = View.GONE
+                btnAuthVerifyRefresh.visibility = View.VISIBLE
+                btnAuthResendEmail.visibility = View.GONE
+                btnAuthLogout.visibility = View.VISIBLE
+            }
+            else -> {
+                tvAuthStatusBadge.text = "${snap.email.ifEmpty { "Accès bloqué" }} · ${snap.message}"
+                tvAuthStatusBadge.setTextColor(0xFFF87171.toInt())
+                llAuthFormContainer.visibility = if (snap.email.isEmpty()) View.VISIBLE else View.GONE
+                btnAuthVerifyRefresh.visibility = if (snap.email.isEmpty()) View.GONE else View.VISIBLE
+                btnAuthResendEmail.visibility = View.GONE
+                btnAuthLogout.visibility = if (snap.email.isEmpty()) View.GONE else View.VISIBLE
+            }
+        }
+        if (snap.adminNote.isNotEmpty() && snap.gate != LicenseGateState.LOGGED_OUT) {
+            showAuthMessage("Note Admin : ${snap.adminNote}", isError = !allowed)
+        }
+    }
+
     private fun refreshStatus() {
         val cfg = BotConfig.load(this)
+        val snap = FirebaseLicenseClient.currentSnapshot(this)
+        renderAuthState(snap)
         val accOk = isAccessibilityEnabled()
         tvAccessStatus.text = if (accOk) "Accessibilité : active" else "Accessibilité : inactive (à activer)"
         tvAccessStatus.setTextColor(if (accOk) 0xFF34D399.toInt() else 0xFFFBBF24.toInt())
         tvTargetPackage.text = "Appli cible : ${cfg.targetPackage}"
         tvDeviceProfile.text = "Calibration auto : ${DeviceProfile.detect(this).summaryLabel()}"
+        tvAiVision.text = BotTelemetry.aiScreenText
 
         tvVpnStatus.text = if (BotTelemetry.vpnRunning) {
             "Bloqueur médias VPN : ACTIF (${BotTelemetry.blockedDnsCount.get()} coupés)"

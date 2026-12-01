@@ -137,16 +137,16 @@ data class DeviceProfile(
 
             // Positions auto-calibrées en % de l'écran réel (widthPx x heightPx)
             val shortLikeX = if (widthDp <= 360f) 93 else 94
-            val shortBottomOffset = if (aspect >= 2.0f) usableH * 0.285f else usableH * 0.305f
+            val shortBottomOffset = if (aspect >= 2.0f) usableH * 0.335f else usableH * 0.350f
             val shortLikeY = ((usableBottomPx - shortBottomOffset) * 100f / heightPx).roundToInt().coerceIn(55, 72)
 
-            val bottomTabsY = ((usableBottomPx - (26f * density)) * 100f / heightPx).roundToInt().coerceIn(85, 96)
+            val bottomTabsY = ((usableBottomPx - (46f * density)) * 100f / heightPx).roundToInt().coerceIn(83, 94)
             val authorX = if (widthDp <= 360f) 16 else 14
             val authorY = ((usableBottomPx - (94f * density)) * 100f / heightPx).roundToInt().coerceIn(76, 89)
 
             val videoCardY = ((statusBarPx + widthPx * 0.24f) * 100f / heightPx).roundToInt().coerceIn(13, 25)
             val videoLikeX = if (widthDp <= 360f) 37 else 35
-            val videoLikeY = ((statusBarPx + widthPx * 0.5625f + 106f * density) * 100f / heightPx).roundToInt().coerceIn(38, 58)
+            val videoLikeY = ((statusBarPx + widthPx * 0.5625f + 132f * density) * 100f / heightPx).roundToInt().coerceIn(38, 58)
 
             val tileH = (widthPx / 3f) * 1.55f
             val gridTop = statusBarPx + (246f * density)

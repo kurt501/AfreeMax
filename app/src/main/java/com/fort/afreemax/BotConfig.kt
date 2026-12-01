@@ -10,6 +10,7 @@ data class BotConfig(
     val blockMediaWithVpn: Boolean = true,
     val skipAlreadyLiked: Boolean = true,
     val autoTapShorts: Boolean = true,
+    val enableVisionAi: Boolean = true,
     val minWaitMs: Long = 180L,
     val maxWaitMs: Long = 360L,
     val postLikeDelayMs: Long = 280L,
@@ -39,16 +40,17 @@ data class BotConfig(
 
     companion object {
         private const val PREFS = "afreemax_prefs"
-        private const val CONFIG_VERSION = 4
+        private const val CONFIG_VERSION = 7
 
         fun load(ctx: Context): BotConfig {
             val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val savedVersion = p.getInt("configVersion", 1)
             val dp = DeviceProfile.detect(ctx)
             if (savedVersion < CONFIG_VERSION) {
-                // Auto-calibration v1.4 selon la marque du téléphone et son DPI
+                // Auto-calibration v1.6 : IA Vision 100% autonome activée
                 p.edit()
                     .putInt("configVersion", CONFIG_VERSION)
+                    .putBoolean("enableVisionAi", true)
                     .putLong("minWaitMs", dp.minWaitMs)
                     .putLong("maxWaitMs", dp.maxWaitMs)
                     .putLong("postLikeDelayMs", dp.postLikeDelayMs)
@@ -67,7 +69,7 @@ data class BotConfig(
                     .putInt("profileRow1YPercent", dp.profileRow1Y)
                     .putInt("profileRow2YPercent", dp.profileRow2Y)
                     .apply()
-                BotTelemetry.log("Auto-calibration : ${dp.summaryLabel()}")
+                BotTelemetry.log("IA Vision + Auto-calibration : ${dp.summaryLabel()}")
             }
             val minW = p.getLong("minWaitMs", dp.minWaitMs).coerceIn(100L, 2600L)
             val maxW = p.getLong("maxWaitMs", dp.maxWaitMs).coerceIn(minW.coerceAtLeast(150L), 2700L)
@@ -78,6 +80,7 @@ data class BotConfig(
                 blockMediaWithVpn = p.getBoolean("blockMediaWithVpn", true),
                 skipAlreadyLiked = p.getBoolean("skipAlreadyLiked", true),
                 autoTapShorts = p.getBoolean("autoTapShorts", true),
+                enableVisionAi = p.getBoolean("enableVisionAi", true),
                 minWaitMs = minW,
                 maxWaitMs = maxW,
                 postLikeDelayMs = p.getLong("postLikeDelayMs", dp.postLikeDelayMs).coerceIn(200L, 1500L),
@@ -138,6 +141,7 @@ data class BotConfig(
                 .putBoolean("blockMediaWithVpn", cfg.blockMediaWithVpn)
                 .putBoolean("skipAlreadyLiked", cfg.skipAlreadyLiked)
                 .putBoolean("autoTapShorts", cfg.autoTapShorts)
+                .putBoolean("enableVisionAi", cfg.enableVisionAi)
                 .putLong("minWaitMs", cfg.minWaitMs)
                 .putLong("maxWaitMs", cfg.maxWaitMs)
                 .putLong("postLikeDelayMs", cfg.postLikeDelayMs)
@@ -172,6 +176,7 @@ object BotTelemetry {
     val profilesVisited = AtomicInteger(0)
     val blockedDnsCount = AtomicInteger(0)
     @Volatile var statusText: String = "Arrêté"
+    @Volatile var aiScreenText: String = "IA Vision : En veille"
 
     private val lock = Any()
     private val logLines = ArrayDeque<String>(60)

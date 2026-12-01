@@ -23,9 +23,170 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="v1.4 · Auto-calibré Marque &amp; DPI · Vidéo 1 par 1"
+            android:text="v1.7 · IA Vision Play-Button + Licence Sécurisée"
             android:textColor="#A1A1AA"
             android:textSize="13sp" />
+
+        <!-- Account & License Gate Card -->
+        <LinearLayout
+            android:id="@+id/cardAuthGate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="#12161D"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:id="@+id/tvAuthStatusBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Compte : non connecté"
+                android:textColor="#FBBF24"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvDeviceIdInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="Appareil : détection..."
+                android:textColor="#94A3B8"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:id="@+id/llAuthFormContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnAuthModeLogin"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:text="Connexion"
+                        android:textColor="#F59E0B"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btnAuthModeRegister"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:text="Inscription"
+                        android:textColor="#A1A1AA"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <EditText
+                    android:id="@+id/etAuthEmail"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:hint="Adresse e-mail"
+                    android:inputType="textEmailAddress"
+                    android:textColor="#F4F4F5"
+                    android:textColorHint="#71717A"
+                    android:textSize="14sp" />
+
+                <EditText
+                    android:id="@+id/etAuthFacebook"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:hint="Lien compte Facebook (https://facebook.com/...)"
+                    android:inputType="textUri"
+                    android:textColor="#F4F4F5"
+                    android:textColorHint="#71717A"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+
+                <EditText
+                    android:id="@+id/etAuthPassword"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:hint="Mot de passe (min. 6 caractères)"
+                    android:inputType="textPassword"
+                    android:textColor="#F4F4F5"
+                    android:textColorHint="#71717A"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btnAuthSubmit"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="8dp"
+                    android:backgroundTint="#F59E0B"
+                    android:text="SE CONNECTER"
+                    android:textColor="#0B0D10"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvAuthFeedback"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text=""
+                android:textColor="#FCA5A5"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnAuthVerifyRefresh"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:text="Actualiser statut"
+                    android:textColor="#34D399"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btnAuthResendEmail"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="4dp"
+                    android:layout_weight="1"
+                    android:text="Renvoyer mail"
+                    android:textColor="#38BDF8"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btnAuthLogout"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="Déconnexion"
+                    android:textColor="#A1A1AA"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
 
         <!-- Status Card -->
         <LinearLayout
@@ -70,6 +231,15 @@
                 android:layout_marginTop="3dp"
                 android:text="Calibration : détection marque &amp; DPI..."
                 android:textColor="#38BDF8"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvAiVision"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="IA Vision : En veille"
+                android:textColor="#A78BFA"
                 android:textSize="12sp" />
 
             <TextView
@@ -319,6 +489,14 @@
                 android:textColor="#E4E4E7" />
 
             <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/swVisionAi"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="IA Vision 100% Autonome (détecte écrans &amp; boutons en direct)"
+                android:textColor="#C4B5FD" />
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
                 android:id="@+id/swTapShorts"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -460,31 +638,54 @@
                 android:textColor="#F4F4F5" />
         </LinearLayout>
 
-        <!-- Emplacements des boutons (X% / Y%) -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="Emplacements des boutons (X% largeur / Y% hauteur)"
-            android:textColor="#34D399"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="0% = gauche/haut · 50% = centre · 100% = droite/bas"
-            android:textColor="#A1A1AA"
-            android:textSize="11sp" />
-
+        <!-- Boutons principaux de sauvegarde & calibration -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnSaveConfig"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#10B981"
+                android:text="Enregistrer"
+                android:textColor="#06281E"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnResetPositions"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:text="Auto-calibrer DPI"
+                android:textColor="#D4D4D8" />
+        </LinearLayout>
+
+        <!-- Emplacements des boutons (secours manuel repliable) -->
+        <Button
+            android:id="@+id/btnToggleManualCoords"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Afficher calibrage manuel X/Y (secours si IA coupée)"
+            android:textColor="#A1A1AA" />
+
+        <LinearLayout
+            android:id="@+id/llManualCoords"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
             android:background="#12161D"
             android:orientation="vertical"
-            android:padding="12dp">
+            android:padding="12dp"
+            android:visibility="gone">
 
             <!-- Cœur Shorts -->
             <LinearLayout
@@ -849,33 +1050,6 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnSaveConfig"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="6dp"
-                    android:layout_weight="1"
-                    android:backgroundTint="#10B981"
-                    android:text="Enregistrer"
-                    android:textColor="#06281E"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btnResetPositions"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:layout_weight="1"
-                    android:text="Auto-calibrer (Marque &amp; DPI)"
-                    android:textColor="#D4D4D8" />
-            </LinearLayout>
         </LinearLayout>
 
         <!-- Live Logs -->

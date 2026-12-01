@@ -11,8 +11,8 @@ android {
         applicationId = "com.fort.afreemax"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 8
+        versionName = "1.7.0"
     }
 
     buildTypes {
