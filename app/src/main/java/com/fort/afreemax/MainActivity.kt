@@ -243,7 +243,7 @@ class MainActivity : AppCompatActivity() {
             if (swBlockMedia.isChecked && !BotTelemetry.vpnRunning) {
                 ensureVpnStarted()
             }
-            if (BotTelemetry.botRunning) {
+            if (BotTelemetry.botRunning || BotTelemetry.botAutoPaused) {
                 svc.stopTask("Arrêt depuis l'appli")
             } else {
                 val cfg = BotConfig.load(this)
@@ -600,7 +600,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderAuthState(snap: LicenseSnapshot) {
         val allowed = snap.isBotAllowed() && FirebaseLicenseClient.isAccessAllowedLocally(this)
-        if (!allowed && BotTelemetry.botRunning) {
+        if (!allowed && (BotTelemetry.botRunning || BotTelemetry.botAutoPaused)) {
             AfreeBotService.instance?.stopTask("Licence inactive ou expirée")
         }
 
@@ -703,7 +703,11 @@ class MainActivity : AppCompatActivity() {
 
         btnToggleVpn.text = if (BotTelemetry.vpnRunning) "ARRÊTER LE BLOQUEUR MÉDIAS (VPN)" else "ACTIVER BLOQUEUR MÉDIAS (VPN)"
         tvBotState.text = "État : ${BotTelemetry.statusText}"
-        btnStartBot.text = if (BotTelemetry.botRunning) "ARRÊTER LA TÂCHE AFREE" else "DÉMARRER LA TÂCHE AFREE"
+        btnStartBot.text = when {
+            BotTelemetry.botRunning -> "ARRÊTER LA TÂCHE AFREE"
+            BotTelemetry.botAutoPaused -> "ARRÊTER (EN PAUSE AUTO)"
+            else -> "DÉMARRER LA TÂCHE AFREE"
+        }
 
         tvLikesCount.text = BotTelemetry.likesCount.get().toString()
         tvSkippedCount.text = BotTelemetry.skippedAlreadyLiked.get().toString()

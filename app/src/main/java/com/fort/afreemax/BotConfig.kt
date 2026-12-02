@@ -71,7 +71,10 @@ data class BotConfig(
                     .apply()
                 BotTelemetry.log("IA Vision + Auto-calibration : ${dp.summaryLabel()}")
             } else if (savedVersion < CONFIG_VERSION) {
-                p.edit().putInt("configVersion", CONFIG_VERSION).putLong("postLikeDelayMs", 500L).apply()
+                p.edit()
+                    .putInt("configVersion", CONFIG_VERSION)
+                    .putLong("postLikeDelayMs", 500L)
+                    .apply()
             }
             val minW = p.getLong("minWaitMs", dp.minWaitMs).coerceIn(100L, 2600L)
             val maxW = p.getLong("maxWaitMs", dp.maxWaitMs).coerceIn(minW.coerceAtLeast(150L), 2700L)
@@ -172,38 +175,50 @@ data class BotConfig(
 
 object BotTelemetry {
     @Volatile var botRunning: Boolean = false
+    @Volatile var botAutoPaused: Boolean = false
     @Volatile var vpnRunning: Boolean = false
     val likesCount = AtomicInteger(0)
     val skippedAlreadyLiked = AtomicInteger(0)
     val profilesVisited = AtomicInteger(0)
     val blockedDnsCount = AtomicInteger(0)
     @Volatile var activeStartElapsedMs: Long = 0L
-    @Volatile var lastActiveElapsedMs: Long = 0L
+    @Volatile var accumulatedActiveMs: Long = 0L
     @Volatile var statusText: String = "Arrêté"
     @Volatile var aiScreenText: String = "IA Vision : En veille"
 
     private val lock = Any()
     private val logLines = ArrayDeque<String>(60)
 
-    fun markStarted() {
-        lastActiveElapsedMs = 0L
+    fun markStarted(resetElapsed: Boolean = true) {
+        if (resetElapsed) accumulatedActiveMs = 0L
+        botAutoPaused = false
         activeStartElapsedMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun markPaused() {
+        val startedAt = activeStartElapsedMs
+        if (startedAt > 0L) {
+            accumulatedActiveMs += (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+            activeStartElapsedMs = 0L
+        }
+        botAutoPaused = true
     }
 
     fun markStopped() {
         val startedAt = activeStartElapsedMs
         if (startedAt > 0L) {
-            lastActiveElapsedMs = (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+            accumulatedActiveMs += (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
             activeStartElapsedMs = 0L
         }
+        botAutoPaused = false
     }
 
     fun currentActiveMs(): Long {
         val startedAt = activeStartElapsedMs
         return if (botRunning && startedAt > 0L) {
-            (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+            accumulatedActiveMs + (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
         } else {
-            lastActiveElapsedMs
+            accumulatedActiveMs
         }
     }
 

@@ -1,12 +1,14 @@
 package com.fort.afreemax
 
 import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.util.DisplayMetrics
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 data class DeviceProfile(
@@ -20,6 +22,8 @@ data class DeviceProfile(
     val usableBottomPx: Int,
     val touchSlopPx: Int,
     val isGestureNav: Boolean,
+    val isFloatingWindow: Boolean,
+    val isLandscape: Boolean,
     val shortLikeX: Int,
     val shortLikeY: Int,
     val videoLikeX: Int,
@@ -46,26 +50,65 @@ data class DeviceProfile(
 ) {
     fun summaryLabel(): String {
         val navMode = if (isGestureNav) "Gestes" else "3 boutons"
-        return "$brandLabel · ${widthPx}×${heightPx} · ${densityDpi} DPI ($navMode)"
+        val modeTag = when {
+            isFloatingWindow -> "Flottant"
+            isLandscape -> "Paysage"
+            else -> "Portrait"
+        }
+        return "$brandLabel · ${widthPx}×${heightPx} · $modeTag ($navMode)"
     }
 
     companion object {
-        fun detect(ctx: Context): DeviceProfile {
+        fun fullScreenMetrics(ctx: Context): Pair<Int, Int> {
             val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             val dm = ctx.resources.displayMetrics
-            val density = dm.density.coerceAtLeast(1f)
+            var w = dm.widthPixels.coerceAtLeast(320)
+            var h = dm.heightPixels.coerceAtLeast(320)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    val b = wm.currentWindowMetrics.bounds
+                    if (b.width() > 0 && b.height() > 0) {
+                        w = b.width()
+                        h = b.height()
+                    }
+                } catch (_: Exception) {
+                }
+            } else {
+                try {
+                    val realDm = DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    wm.defaultDisplay.getRealMetrics(realDm)
+                    if (realDm.widthPixels > 0 && realDm.heightPixels > 0) {
+                        w = realDm.widthPixels
+                        h = realDm.heightPixels
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            return Pair(w, h)
+        }
+
+        fun detect(ctx: Context): DeviceProfile = buildProfile(ctx, null, false)
+
+        fun forBounds(ctx: Context, winRect: Rect, isFloating: Boolean): DeviceProfile =
+            buildProfile(ctx, winRect, isFloating)
+
+        private fun buildProfile(ctx: Context, winRect: Rect?, isFloating: Boolean): DeviceProfile {
+            val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val dm = ctx.resources.displayMetrics
+            val rawDensity = dm.density.coerceAtLeast(1f)
             val densityDpi = dm.densityDpi.coerceAtLeast(160)
 
-            var widthPx = dm.widthPixels
-            var heightPx = dm.heightPixels
-            var statusBarPx = getResDimenPx(ctx, "status_bar_height", (26f * density).roundToInt())
+            var screenW = dm.widthPixels.coerceAtLeast(320)
+            var screenH = dm.heightPixels.coerceAtLeast(320)
+            var statusBarPx = getResDimenPx(ctx, "status_bar_height", (26f * rawDensity).roundToInt())
             var navBarPx = 0
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 try {
                     val metrics = wm.currentWindowMetrics
-                    widthPx = metrics.bounds.width().coerceAtLeast(320)
-                    heightPx = metrics.bounds.height().coerceAtLeast(480)
+                    screenW = metrics.bounds.width().coerceAtLeast(320)
+                    screenH = metrics.bounds.height().coerceAtLeast(320)
                     val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
                         WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
                     )
@@ -79,22 +122,39 @@ data class DeviceProfile(
                     @Suppress("DEPRECATION")
                     wm.defaultDisplay.getRealMetrics(realDm)
                     if (realDm.widthPixels > 0 && realDm.heightPixels > 0) {
-                        widthPx = realDm.widthPixels
-                        heightPx = realDm.heightPixels
+                        screenW = realDm.widthPixels
+                        screenH = realDm.heightPixels
                     }
-                    val diffH = (heightPx - dm.heightPixels).coerceAtLeast(0)
-                    navBarPx = if (diffH > (18f * density).roundToInt()) {
+                    val diffH = (screenH - dm.heightPixels).coerceAtLeast(0)
+                    navBarPx = if (diffH > (18f * rawDensity).roundToInt()) {
                         diffH
                     } else {
-                        getResDimenPx(ctx, "navigation_bar_height", (42f * density).roundToInt())
+                        getResDimenPx(ctx, "navigation_bar_height", (42f * rawDensity).roundToInt())
                     }
                 } catch (_: Exception) {
                 }
             }
 
-            val isGestureNav = navBarPx < (28f * density)
-            val usableBottomPx = (heightPx - navBarPx).coerceIn((heightPx * 0.78f).toInt(), heightPx)
-            val usableH = (usableBottomPx - statusBarPx).coerceAtLeast(320)
+            val useFloating = isFloating && winRect != null && winRect.width() >= 180 && winRect.height() >= 240
+            val widthPx = if (useFloating) winRect!!.width() else screenW
+            val heightPx = if (useFloating) winRect!!.height() else screenH
+            val isLandscape = widthPx > heightPx
+
+            val floatScale = if (useFloating) {
+                (min(widthPx, heightPx).toFloat() / min(screenW, screenH).coerceAtLeast(1).toFloat()).coerceIn(0.36f, 1.0f)
+            } else {
+                1.0f
+            }
+            val density = (rawDensity * floatScale).coerceAtLeast(0.85f)
+            val isGestureNav = !useFloating && navBarPx < (28f * rawDensity)
+            val effectiveStatusPx = if (useFloating) 0 else statusBarPx
+            val effectiveNavPx = if (useFloating) 0 else navBarPx
+            val usableBottomPx = if (useFloating) {
+                heightPx
+            } else {
+                (heightPx - effectiveNavPx).coerceIn((heightPx * 0.78f).toInt(), heightPx)
+            }
+            val usableH = (usableBottomPx - effectiveStatusPx).coerceAtLeast(200)
             val widthDp = widthPx / density
             val aspect = heightPx.toFloat() / max(1, widthPx).toFloat()
 
@@ -131,7 +191,6 @@ data class DeviceProfile(
                 else -> 640L
             }
 
-            // Positions auto-calibrées en % de l'écran réel (widthPx x heightPx)
             val shortLikeX = if (widthDp <= 360f) 93 else 94
             val shortBottomOffset = if (aspect >= 2.0f) usableH * 0.335f else usableH * 0.350f
             val shortLikeY = ((usableBottomPx - shortBottomOffset) * 100f / heightPx).roundToInt().coerceIn(55, 72)
@@ -140,20 +199,21 @@ data class DeviceProfile(
             val authorX = if (widthDp <= 360f) 16 else 14
             val authorY = ((usableBottomPx - (94f * density)) * 100f / heightPx).roundToInt().coerceIn(76, 89)
 
-            val videoCardY = ((statusBarPx + widthPx * 0.24f) * 100f / heightPx).roundToInt().coerceIn(13, 25)
+            val videoCardY = ((effectiveStatusPx + widthPx * 0.24f) * 100f / heightPx).roundToInt().coerceIn(13, 25)
             val videoLikeX = if (widthDp <= 360f) 37 else 35
-            val videoLikeY = ((statusBarPx + widthPx * 0.5625f + 132f * density) * 100f / heightPx).roundToInt().coerceIn(38, 58)
+            val videoLikeY = ((effectiveStatusPx + widthPx * 0.5625f + 132f * density) * 100f / heightPx).roundToInt().coerceIn(38, 58)
 
             val tileH = (widthPx / 3f) * 1.55f
-            val gridTop = statusBarPx + (246f * density)
-            val profileRow1Y = ((gridTop + tileH * 0.50f) * 100f / heightPx).roundToInt().coerceIn(42, 60)
-            val profileRow2Y = ((gridTop + tileH * 1.50f) * 100f / heightPx).roundToInt().coerceIn(64, 86)
+            val gridTop = effectiveStatusPx + (246f * density)
+            val profileRow1Y = ((gridTop + tileH * 0.50f) * 100f / heightPx).roundToInt().coerceIn(45, 62)
+            val profileRow2Y = ((gridTop + tileH * 1.50f) * 100f / heightPx).roundToInt().coerceIn(66, 86)
 
-            val touchSlop = try {
+            val baseTouchSlop = try {
                 ViewConfiguration.get(ctx).scaledTouchSlop.coerceIn(12, 64)
             } catch (_: Exception) {
-                (8f * density).roundToInt().coerceIn(12, 48)
+                (8f * rawDensity).roundToInt().coerceIn(12, 48)
             }
+            val touchSlop = (baseTouchSlop * floatScale).roundToInt().coerceIn(6, 64)
 
             return DeviceProfile(
                 brandLabel = brandLabel,
@@ -161,11 +221,13 @@ data class DeviceProfile(
                 heightPx = heightPx,
                 density = density,
                 densityDpi = densityDpi,
-                statusBarPx = statusBarPx,
-                navBarPx = navBarPx,
+                statusBarPx = effectiveStatusPx,
+                navBarPx = effectiveNavPx,
                 usableBottomPx = usableBottomPx,
                 touchSlopPx = touchSlop,
                 isGestureNav = isGestureNav,
+                isFloatingWindow = useFloating,
+                isLandscape = isLandscape,
                 shortLikeX = shortLikeX,
                 shortLikeY = shortLikeY,
                 videoLikeX = videoLikeX,
@@ -184,11 +246,11 @@ data class DeviceProfile(
                 maxWaitMs = maxWait,
                 postLikeDelayMs = postLike,
                 playerLoadDelayMs = playerLoad,
-                shortRadiusX = (9f * density).roundToInt().coerceIn(18, 42),
-                shortRadiusY = (10f * density).roundToInt().coerceIn(20, 46),
-                videoRadiusX = (21f * density).roundToInt().coerceIn(36, 84),
-                videoRadiusY = (19f * density).roundToInt().coerceIn(34, 78),
-                nodeNearTolerancePx = (32f * density).roundToInt().coerceIn(56, 130)
+                shortRadiusX = (9f * density).roundToInt().coerceIn(8, 42),
+                shortRadiusY = (10f * density).roundToInt().coerceIn(8, 46),
+                videoRadiusX = (21f * density).roundToInt().coerceIn(16, 84),
+                videoRadiusY = (19f * density).roundToInt().coerceIn(14, 78),
+                nodeNearTolerancePx = (32f * density).roundToInt().coerceIn(22, 130)
             )
         }
 

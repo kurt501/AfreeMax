@@ -3,6 +3,7 @@ package com.fort.afreemax
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
@@ -17,6 +18,7 @@ import android.view.MotionEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -38,6 +40,13 @@ class AfreeBotService : AccessibilityService() {
         VIDEO_PLAYER
     }
 
+    private data class AfreeWindowTarget(
+        val root: AccessibilityNodeInfo?,
+        val bounds: Rect,
+        val isFloating: Boolean,
+        val focusedIsAfree: Boolean
+    )
+
     private val handler = Handler(Looper.getMainLooper())
     private val overlayTimerTick = object : Runnable {
         override fun run() {
@@ -46,13 +55,32 @@ class AfreeBotService : AccessibilityService() {
             handler.postDelayed(this, 1000L)
         }
     }
+    private val autoResumeWatchdog = object : Runnable {
+        override fun run() {
+            if (!BotTelemetry.botAutoPaused || BotTelemetry.botRunning) return
+            val cfg = BotConfig.load(this@AfreeBotService)
+            if (resolveAfreeWindow(cfg) != null) {
+                resumeFromAutoPause()
+                return
+            }
+            handler.postDelayed(this, 650L)
+        }
+    }
     private var overlayView: LinearLayout? = null
     private var overlayLabel: TextView? = null
     private var overlayBtn: Button? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
     private var stepScheduled = false
+    private var resumePending = false
+
+    private var activeWindowRect = Rect()
+    private var activeWindowIsFloating = false
+    private var focusedIsAfree = true
+    private var activeAfreeRoot: AccessibilityNodeInfo? = null
 
     private var currentStep = Step.WAIT_AFREE_LOAD
     private val visitedProfiles = LinkedHashSet<String>()
+    private val recentAuthorFingerprints = ArrayDeque<IntArray>(12)
     private var profileTileIdx = 0
     private var profileVideosDone = 0
     private var profileConsecutiveLiked = 0
@@ -89,8 +117,29 @@ class AfreeBotService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         val dp = DeviceProfile.detect(this)
-        BotTelemetry.log("AfreeMax v1.8 IA Vision Précision · ${dp.summaryLabel()}")
+        BotTelemetry.log("AfreeMax v1.9 Flottant + Paysage + Pause Auto · ${dp.summaryLabel()}")
         showFloatingOverlay()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val view = overlayView
+        val params = overlayParams
+        if (view != null && params != null) {
+            try {
+                val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                val full = DeviceProfile.fullScreenMetrics(this)
+                val maxX = (full.first - 140).coerceAtLeast(16)
+                val maxY = (full.second - 100).coerceAtLeast(24)
+                params.x = params.x.coerceIn(8, maxX)
+                params.y = params.y.coerceIn(24, maxY)
+                wm.updateViewLayout(view, params)
+                val orientLabel = if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) "Paysage" else "Portrait"
+                BotTelemetry.log("Rotation détectée : $orientLabel (${full.first}×${full.second})")
+                updateOverlayUi()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun isTransientSystemPackage(pkg: String): Boolean {
@@ -106,20 +155,41 @@ class AfreeBotService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!BotTelemetry.botRunning || event == null) return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val evPkg = event.packageName?.toString() ?: return
-            if (isTransientSystemPackage(evPkg)) return
-            val cfg = BotConfig.load(this)
-            if (System.currentTimeMillis() > launchGraceUntilMs && !isTargetAfreePackage(evPkg, cfg)) {
+        if (event == null) return
+        val et = event.eventType
+        if (et != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            et != AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) return
+
+        val cfg = BotConfig.load(this)
+        val evPkg = event.packageName?.toString() ?: ""
+
+        if (BotTelemetry.botAutoPaused && !BotTelemetry.botRunning) {
+            if (!resumePending && (isTargetAfreePackage(evPkg, cfg) || resolveAfreeWindow(cfg) != null)) {
+                resumePending = true
                 handler.postDelayed({
-                    if (!BotTelemetry.botRunning) return@postDelayed
-                    val activePkg = rootInActiveWindow?.packageName?.toString() ?: ""
-                    if (System.currentTimeMillis() > launchGraceUntilMs && !isTargetAfreePackage(activePkg, cfg)) {
-                        stopTask("Pause auto : sorti d'AFree")
+                    resumePending = false
+                    if (BotTelemetry.botAutoPaused && !BotTelemetry.botRunning && resolveAfreeWindow(cfg) != null) {
+                        resumeFromAutoPause()
                     }
-                }, 320L)
+                }, 480L)
             }
+            return
+        }
+
+        if (!BotTelemetry.botRunning) return
+        if (evPkg.isNotEmpty() && isTransientSystemPackage(evPkg)) return
+
+        if (System.currentTimeMillis() > launchGraceUntilMs &&
+            !isTargetAfreePackage(evPkg, cfg) &&
+            resolveAfreeWindow(cfg) == null
+        ) {
+            handler.postDelayed({
+                if (!BotTelemetry.botRunning) return@postDelayed
+                if (System.currentTimeMillis() > launchGraceUntilMs && resolveAfreeWindow(cfg) == null) {
+                    autoPauseTask("Pause auto : hors d'AFree")
+                }
+            }, 380L)
         }
     }
 
@@ -139,16 +209,137 @@ class AfreeBotService : AccessibilityService() {
         return pkg == cfg.targetPackage || pkg.contains("afree", ignoreCase = true)
     }
 
+    private fun resolveAfreeWindow(cfg: BotConfig): AfreeWindowTarget? {
+        val full = DeviceProfile.fullScreenMetrics(this)
+        val fullW = full.first.coerceAtLeast(320)
+        val fullH = full.second.coerceAtLeast(320)
+
+        val activeRoot = rootInActiveWindow
+        val activePkg = activeRoot?.packageName?.toString() ?: ""
+        val focusedIsAfreeNow = isTargetAfreePackage(activePkg, cfg)
+
+        var bestTarget: AfreeWindowTarget? = null
+        var bestArea = -1L
+
+        try {
+            val winList = windows
+            if (winList != null) {
+                for (win in winList) {
+                    if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    val wRoot = win.root ?: continue
+                    val pkg = wRoot.packageName?.toString() ?: ""
+                    if (!isTargetAfreePackage(pkg, cfg)) continue
+                    val r = Rect()
+                    win.getBoundsInScreen(r)
+                    if (r.width() < 140 || r.height() < 180) continue
+                    val area = r.width().toLong() * r.height().toLong()
+                    val looksFloating = (r.width() < (fullW * 0.88f).toInt() || r.height() < (fullH * 0.82f).toInt())
+                    val target = AfreeWindowTarget(
+                        root = wRoot,
+                        bounds = r,
+                        isFloating = looksFloating,
+                        focusedIsAfree = focusedIsAfreeNow || win.isFocused || win.isActive
+                    )
+                    if (win.isFocused || bestTarget == null || area > bestArea) {
+                        bestTarget = target
+                        bestArea = area
+                        if (win.isFocused) break
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        if (bestTarget != null) return bestTarget
+
+        if (activeRoot != null && focusedIsAfreeNow) {
+            val r = Rect()
+            activeRoot.getBoundsInScreen(r)
+            if (r.width() < 140 || r.height() < 180) {
+                r.set(0, 0, fullW, fullH)
+            }
+            val looksFloating = (r.width() < (fullW * 0.88f).toInt() || r.height() < (fullH * 0.82f).toInt())
+            return AfreeWindowTarget(
+                root = activeRoot,
+                bounds = r,
+                isFloating = looksFloating,
+                focusedIsAfree = true
+            )
+        }
+        return null
+    }
+
+    private fun currentAfreeRoot(cfg: BotConfig = BotConfig.load(this)): AccessibilityNodeInfo? {
+        val target = resolveAfreeWindow(cfg) ?: return null
+        activeAfreeRoot = target.root
+        activeWindowRect.set(target.bounds)
+        activeWindowIsFloating = target.isFloating
+        focusedIsAfree = target.focusedIsAfree
+        return target.root
+    }
+
+    private fun nodeBoundsLocal(n: AccessibilityNodeInfo, out: Rect) {
+        n.getBoundsInScreen(out)
+        if (activeWindowRect.width() > 0 && activeWindowRect.height() > 0) {
+            out.offset(-activeWindowRect.left, -activeWindowRect.top)
+        }
+    }
+
     private fun abortIfOutsideAfree(cfg: BotConfig): Boolean {
         if (!BotTelemetry.botRunning) return true
-        val pkg = rootInActiveWindow?.packageName?.toString() ?: ""
-        if (!isTargetAfreePackage(pkg, cfg)) {
+        val target = resolveAfreeWindow(cfg)
+        if (target == null) {
             if (System.currentTimeMillis() > launchGraceUntilMs) {
-                stopTask("Pause auto : hors d'AFree")
+                autoPauseTask("Pause auto : hors d'AFree")
             }
             return true
         }
+        activeAfreeRoot = target.root
+        activeWindowRect.set(target.bounds)
+        activeWindowIsFloating = target.isFloating
+        focusedIsAfree = target.focusedIsAfree
         return false
+    }
+
+    private fun autoPauseTask(reason: String = "Pause auto : hors d'AFree") {
+        if (!BotTelemetry.botRunning && BotTelemetry.botAutoPaused) return
+        BotTelemetry.botRunning = false
+        BotTelemetry.markPaused()
+        BotTelemetry.statusText = "$reason (reprise auto)"
+        BotTelemetry.aiScreenText = "IA Vision : En pause auto"
+        stepScheduled = false
+        resumePending = false
+        handler.removeCallbacksAndMessages(null)
+        handler.postDelayed(autoResumeWatchdog, 650L)
+        BotTelemetry.log("Bot en pause auto : $reason")
+        updateOverlayUi()
+    }
+
+    private fun resumeFromAutoPause() {
+        if (!BotTelemetry.botAutoPaused || BotTelemetry.botRunning) return
+        if (!FirebaseLicenseClient.isAccessAllowedLocally(this)) {
+            stopTask("Abonnement expiré ou accès non autorisé")
+            return
+        }
+        val cfg = BotConfig.load(this)
+        val target = resolveAfreeWindow(cfg) ?: return
+        activeAfreeRoot = target.root
+        activeWindowRect.set(target.bounds)
+        activeWindowIsFloating = target.isFloating
+        focusedIsAfree = target.focusedIsAfree
+        resumePending = false
+        handler.removeCallbacks(autoResumeWatchdog)
+        lastLicenseCheckMs = android.os.SystemClock.elapsedRealtime()
+        outsideAfreeCount = 0
+        BotTelemetry.botRunning = true
+        BotTelemetry.markStarted(resetElapsed = false)
+        handler.removeCallbacks(overlayTimerTick)
+        handler.postDelayed(overlayTimerTick, 1000L)
+        val tag = if (target.isFloating) "flottant" else "écran"
+        BotTelemetry.statusText = "Reprise auto ($tag)..."
+        BotTelemetry.log("Reprise auto sur AFree ($tag) — timer conservé")
+        updateOverlayUi()
+        scheduleNextStep(420L)
     }
 
     fun startTask(launchApp: Boolean = true) {
@@ -161,9 +352,11 @@ class AfreeBotService : AccessibilityService() {
             updateOverlayUi()
             return
         }
+        handler.removeCallbacks(autoResumeWatchdog)
+        resumePending = false
         lastLicenseCheckMs = android.os.SystemClock.elapsedRealtime()
         BotTelemetry.botRunning = true
-        BotTelemetry.markStarted()
+        BotTelemetry.markStarted(resetElapsed = true)
         handler.removeCallbacks(overlayTimerTick)
         handler.postDelayed(overlayTimerTick, 1000L)
         profileTileIdx = 0
@@ -185,6 +378,7 @@ class AfreeBotService : AccessibilityService() {
         currentVideoSig = null
         currentVideoFp = null
         lastProfileGridFp = null
+        recentAuthorFingerprints.clear()
         unknownScreenRetries = 0
         lastAiShortTag = "IA"
         outsideAfreeCount = 0
@@ -207,8 +401,14 @@ class AfreeBotService : AccessibilityService() {
         BotTelemetry.aiScreenText = if (cfg.enableVisionAi) "IA Vision : Démarrage..." else "IA Vision : Désactivée"
         updateOverlayUi()
 
-        val currentPkg = rootInActiveWindow?.packageName?.toString() ?: ""
-        val alreadyInsideAfree = isTargetAfreePackage(currentPkg, cfg)
+        val existingWin = resolveAfreeWindow(cfg)
+        val alreadyInsideAfree = existingWin != null
+        if (existingWin != null) {
+            activeAfreeRoot = existingWin.root
+            activeWindowRect.set(existingWin.bounds)
+            activeWindowIsFloating = existingWin.isFloating
+            focusedIsAfree = existingWin.focusedIsAfree
+        }
 
         if (!alreadyInsideAfree && launchApp) {
             BotTelemetry.statusText = "Ouverture d'AFree..."
@@ -252,14 +452,15 @@ class AfreeBotService : AccessibilityService() {
     }
 
     fun stopTask(reason: String = "Arrêt manuel") {
-        if (!BotTelemetry.botRunning && BotTelemetry.statusText == reason) return
+        if (!BotTelemetry.botRunning && !BotTelemetry.botAutoPaused && BotTelemetry.statusText == reason) return
         BotTelemetry.botRunning = false
         BotTelemetry.markStopped()
+        resumePending = false
         BotTelemetry.statusText = reason
         BotTelemetry.aiScreenText = "IA Vision : En veille"
         stepScheduled = false
         handler.removeCallbacksAndMessages(null)
-        BotTelemetry.log("Bot en pause/arrêt : $reason")
+        BotTelemetry.log("Bot arrêté : $reason")
         updateOverlayUi()
     }
 
@@ -276,6 +477,7 @@ class AfreeBotService : AccessibilityService() {
         cfg: BotConfig,
         dp: DeviceProfile,
         retryOnThrottle: Boolean = true,
+        hintCheck: Triple<Float, Float, Pair<Int, Int>>? = null,
         onReady: (AiScreenAnalysis?) -> Unit
     ) {
         if (!cfg.enableVisionAi || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -283,12 +485,14 @@ class AfreeBotService : AccessibilityService() {
             return
         }
         val elapsed = System.currentTimeMillis() - lastScreenshotAtMs
-        if (elapsed in 0..330L) {
+        if (elapsed in 0..210L) {
             handler.postDelayed({
-                if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, retryOnThrottle, onReady)
-            }, 340L - elapsed)
+                if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, retryOnThrottle, hintCheck, onReady)
+            }, 220L - elapsed)
             return
         }
+        val cropRect = Rect(activeWindowRect)
+        val isFloatCrop = activeWindowIsFloating
         lastScreenshotAtMs = System.currentTimeMillis()
         try {
             takeScreenshot(
@@ -298,6 +502,7 @@ class AfreeBotService : AccessibilityService() {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         var analysis: AiScreenAnalysis? = null
                         var softBmp: Bitmap? = null
+                        var croppedBmp: Bitmap? = null
                         try {
                             val hw = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
                             if (hw != null) {
@@ -305,7 +510,20 @@ class AfreeBotService : AccessibilityService() {
                                 hw.recycle()
                             }
                             if (softBmp != null) {
-                                analysis = VisionAiEngine.analyze(softBmp, dp)
+                                var targetBmp: Bitmap = softBmp
+                                if (cropRect.width() >= 140 && cropRect.height() >= 180 &&
+                                    (isFloatCrop || cropRect.width() < softBmp.width - 8 || cropRect.height() < softBmp.height - 8)
+                                ) {
+                                    val cL = cropRect.left.coerceIn(0, (softBmp.width - 2).coerceAtLeast(0))
+                                    val cT = cropRect.top.coerceIn(0, (softBmp.height - 2).coerceAtLeast(0))
+                                    val cW = cropRect.width().coerceAtMost(softBmp.width - cL)
+                                    val cH = cropRect.height().coerceAtMost(softBmp.height - cT)
+                                    if (cW >= 120 && cH >= 150) {
+                                        croppedBmp = Bitmap.createBitmap(softBmp, cL, cT, cW, cH)
+                                        targetBmp = croppedBmp
+                                    }
+                                }
+                                analysis = VisionAiEngine.analyze(targetBmp, dp, hintCheck)
                                 lastAiShortTag = analysis.shortTag
                                 BotTelemetry.aiScreenText = "IA Vision : ${analysis.confidenceNote}"
                             }
@@ -315,6 +533,7 @@ class AfreeBotService : AccessibilityService() {
                                 screenshot.hardwareBuffer.close()
                             } catch (_: Exception) {
                             }
+                            croppedBmp?.recycle()
                             softBmp?.recycle()
                         }
                         handler.post { onReady(analysis) }
@@ -323,8 +542,8 @@ class AfreeBotService : AccessibilityService() {
                     override fun onFailure(errorCode: Int) {
                         if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retryOnThrottle) {
                             handler.postDelayed({
-                                if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, false, onReady)
-                            }, 400L)
+                                if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, false, hintCheck, onReady)
+                            }, 300L)
                         } else {
                             handler.post { onReady(null) }
                         }
@@ -360,9 +579,8 @@ class AfreeBotService : AccessibilityService() {
             return
         }
 
-        val root = rootInActiveWindow
-        val pkg = root?.packageName?.toString() ?: ""
-        if (!isTargetAfreePackage(pkg, cfg)) {
+        val winTarget = resolveAfreeWindow(cfg)
+        if (winTarget == null) {
             if (System.currentTimeMillis() < launchGraceUntilMs) {
                 BotTelemetry.statusText = "Ouverture d'AFree..."
                 updateOverlayUi()
@@ -370,26 +588,36 @@ class AfreeBotService : AccessibilityService() {
                 return
             }
             outsideAfreeCount++
-            if (outsideAfreeCount >= 2 || (pkg.isNotEmpty() && pkg != "com.android.systemui")) {
-                stopTask("Pause auto : hors d'AFree")
+            if (outsideAfreeCount >= 2) {
+                autoPauseTask("Pause auto : hors d'AFree")
                 return
             }
-            scheduleNextStep(500L)
+            scheduleNextStep(420L)
             return
         }
+
+        val root = winTarget.root
+        activeAfreeRoot = root
+        activeWindowRect.set(winTarget.bounds)
+        activeWindowIsFloating = winTarget.isFloating
+        focusedIsAfree = winTarget.focusedIsAfree
 
         outsideAfreeCount = 0
         if (currentStep != Step.WAIT_AFREE_LOAD) {
             launchGraceUntilMs = 0L
         }
 
-        val dp = DeviceProfile.detect(this)
+        val dp = if (winTarget.isFloating) {
+            DeviceProfile.forBounds(this, winTarget.bounds, true)
+        } else {
+            DeviceProfile.detect(this)
+        }
         val w = dp.widthPx
         val h = dp.heightPx
 
         captureAiAnalysis(cfg, dp) { ai ->
             if (!BotTelemetry.botRunning) return@captureAiAnalysis
-            val freshRoot = rootInActiveWindow ?: root
+            val freshRoot = currentAfreeRoot(cfg) ?: root
             val popupOkPos = detectErrorPopupOkTarget(freshRoot, ai, w, h, dp)
             if (popupOkPos != null) {
                 handleErrorPopupOk(popupOkPos) {
@@ -401,7 +629,7 @@ class AfreeBotService : AccessibilityService() {
                 BotTelemetry.log("Feuille Commentaires détectée → RETOUR")
                 BotTelemetry.statusText = "Commentaires fermés → RETOUR"
                 updateOverlayUi()
-                performGlobalAction(GLOBAL_ACTION_BACK)
+                performSafeBack(cfg)
                 scheduleNextStep(480L)
                 return@captureAiAnalysis
             }
@@ -446,7 +674,7 @@ class AfreeBotService : AccessibilityService() {
         queue.add(root)
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
-            n.getBoundsInScreen(rect)
+            nodeBoundsLocal(n, rect)
             val txt = nodeTextAll(n).trim()
             val low = txt.lowercase()
 
@@ -529,7 +757,7 @@ class AfreeBotService : AccessibilityService() {
                 }, 620L)
             }
         } else {
-            performGlobalAction(GLOBAL_ACTION_BACK)
+            performSafeBack(cfg)
             handler.postDelayed({
                 if (!abortIfOutsideAfree(cfg)) onResume()
             }, 620L)
@@ -606,7 +834,7 @@ class AfreeBotService : AccessibilityService() {
     ) {
         val maxVerifyAttempts = 5
         if (abortIfOutsideAfree(cfg)) return
-        val curRoot = rootInActiveWindow
+        val curRoot = currentAfreeRoot(cfg)
         val quickPopupOk = findDialogOkByAccessibility(curRoot, dp.widthPx, dp.heightPx, dp)
         if (quickPopupOk != null) {
             handleErrorPopupOk(quickPopupOk) { onDone(false) }
@@ -614,11 +842,13 @@ class AfreeBotService : AccessibilityService() {
         }
         if (isCommentsSheetVisible(curRoot, dp.heightPx)) {
             BotTelemetry.log("$labelPrefix : commentaires ouverts par erreur → RETOUR")
-            performGlobalAction(GLOBAL_ACTION_BACK)
+            performSafeBack(cfg)
             handler.postDelayed({ onDone(false) }, 460L)
             return
         }
-        if ((!cfg.enableVisionAi || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) && isLikeNodeAlreadySelected(curRoot, likeX.toInt(), likeY.toInt(), nearTolPx)) {
+        if ((!cfg.enableVisionAi || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) &&
+            isLikeNodeAlreadySelected(curRoot, likeX.toInt(), likeY.toInt(), nearTolPx)
+        ) {
             if (!stabilityCheckPending) {
                 BotTelemetry.statusText = "$labelPrefix : vérif maintien..."
                 updateOverlayUi()
@@ -634,9 +864,10 @@ class AfreeBotService : AccessibilityService() {
             return
         }
         if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            captureAiAnalysis(cfg, dp) { freshAi ->
+            val hint = Triple(likeX, likeY, Pair(radiusX + 10, radiusY + 10))
+            captureAiAnalysis(cfg, dp, hintCheck = hint) { freshAi ->
                 if (abortIfOutsideAfree(cfg)) return@captureAiAnalysis
-                val freshRoot = rootInActiveWindow ?: curRoot
+                val freshRoot = currentAfreeRoot(cfg) ?: curRoot
                 val popupOk = detectErrorPopupOkTarget(freshRoot, freshAi, dp.widthPx, dp.heightPx, dp)
                 if (popupOk != null) {
                     handleErrorPopupOk(popupOk) { onDone(false) }
@@ -644,7 +875,7 @@ class AfreeBotService : AccessibilityService() {
                 }
                 if (freshAi?.screen == AiScreenType.COMMENTS_SHEET || isCommentsSheetVisible(freshRoot, dp.heightPx)) {
                     BotTelemetry.log("$labelPrefix : feuille commentaires → RETOUR")
-                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    performSafeBack(cfg)
                     handler.postDelayed({ onDone(false) }, 460L)
                     return@captureAiAnalysis
                 }
@@ -655,8 +886,13 @@ class AfreeBotService : AccessibilityService() {
                 }
                 val aiHeart = if (expectVideoPlayer) freshAi?.videoHeartPos else freshAi?.shortHeartPos
                 val aiOrange = if (expectVideoPlayer) (freshAi?.videoHeartOrange == true) else (freshAi?.shortHeartOrange == true)
-                val targetPos = aiHeart ?: Pair(likeX, likeY)
-                if (aiOrange) {
+                val safeAiHeart = if (aiHeart != null &&
+                    abs(aiHeart.first - likeX) <= dp.widthPx * 0.14f &&
+                    abs(aiHeart.second - likeY) <= dp.heightPx * 0.10f
+                ) aiHeart else null
+                val targetPos = safeAiHeart ?: Pair(likeX, likeY)
+                val confirmedOrange = aiOrange || (freshAi?.hintOrange == true)
+                if (confirmedOrange) {
                     if (!stabilityCheckPending) {
                         BotTelemetry.statusText = "$labelPrefix : confirmation maintien..."
                         updateOverlayUi()
@@ -690,7 +926,7 @@ class AfreeBotService : AccessibilityService() {
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX, radiusY) { isOrange, _ ->
                 if (abortIfOutsideAfree(cfg)) return@checkHeartOrWhiteHeader
-                val popupOk = findDialogOkByAccessibility(rootInActiveWindow, dp.widthPx, dp.heightPx, dp)
+                val popupOk = findDialogOkByAccessibility(currentAfreeRoot(cfg), dp.widthPx, dp.heightPx, dp)
                 if (popupOk != null) {
                     handleErrorPopupOk(popupOk) { onDone(false) }
                     return@checkHeartOrWhiteHeader
@@ -866,8 +1102,13 @@ class AfreeBotService : AccessibilityService() {
             if (!abortIfOutsideAfree(cfg)) {
                 if (cfg.botMode == 1) {
                     val profileKey = currentHandle ?: extractShortFallbackKey(root, w, h)
-                    if (profileKey != null && visitedProfiles.contains(profileKey)) {
-                        BotTelemetry.log("Profil déjà visité ($profileKey) → suivant")
+                    val authorFp = ai?.shortAuthorFingerprint
+                    val sameAuthorByText = profileKey != null && visitedProfiles.contains(profileKey)
+                    val sameAuthorByVision = authorFp != null && recentAuthorFingerprints.any {
+                        VisionAiEngine.fingerprintSimilarity(authorFp, it) >= 0.86f
+                    }
+                    if (sameAuthorByText || sameAuthorByVision) {
+                        BotTelemetry.log("Créateur déjà traité (${profileKey ?: "IA"}) → Short suivant")
                         performScrollNext(w, h, dp) {
                             scheduleNextStep(randomWait(cfg).coerceAtMost(520L))
                         }
@@ -875,6 +1116,10 @@ class AfreeBotService : AccessibilityService() {
                         if (profileKey != null) {
                             if (visitedProfiles.size > 400) visitedProfiles.clear()
                             visitedProfiles.add(profileKey)
+                        }
+                        if (authorFp != null) {
+                            if (recentAuthorFingerprints.size >= 10) recentAuthorFingerprints.removeFirst()
+                            recentAuthorFingerprints.addLast(authorFp)
                         }
                         BotTelemetry.profilesVisited.incrementAndGet()
                         BotTelemetry.statusText = "Ouverture profil ${currentHandle ?: ""}"
@@ -927,6 +1172,12 @@ class AfreeBotService : AccessibilityService() {
         h: Int,
         dp: DeviceProfile
     ) {
+        if (isMessageScreenVisible(root, h)) {
+            BotTelemetry.log("Écran Message ouvert par erreur → RETOUR profil")
+            performSafeBack(cfg)
+            scheduleNextStep(460L)
+            return
+        }
         if (ai?.screen == AiScreenType.LOADING_SPLASH) {
             if (profileWaitRetries < 12) {
                 profileWaitRetries++
@@ -1023,13 +1274,13 @@ class AfreeBotService : AccessibilityService() {
             val maxTileW = (w * 0.38f).toInt()
             val minTileH = (w * 0.24f).toInt()
             val maxTileH = (h * 0.34f).toInt()
-            val minTileTop = dp.statusBarPx + (h * 0.22f).toInt()
+            val minTileTop = maxOf(dp.statusBarPx + (h * 0.28f).toInt(), (h * 0.43f).toInt())
 
             val queue = ArrayDeque<AccessibilityNodeInfo>()
             queue.add(root)
             while (queue.isNotEmpty()) {
                 val n = queue.removeFirst()
-                n.getBoundsInScreen(rect)
+                nodeBoundsLocal(n, rect)
                 val txt = nodeTextAll(n).lowercase()
                 if ((txt == "shorts" || txt == "vidéos") && rect.centerY() in (h * 0.24f).toInt()..(h * 0.52f).toInt()) {
                     if (subTabBottom == -1 || rect.bottom > subTabBottom) subTabBottom = rect.bottom
@@ -1060,7 +1311,7 @@ class AfreeBotService : AccessibilityService() {
                 val tileH = tileW * 1.55f
                 val tx = tileW * (col + 0.5f)
                 val ty = (subTabBottom + (10f * dp.density) + tileH * (row + 0.5f))
-                    .coerceIn(h * 0.36f, dp.usableBottomPx - 20f * dp.density)
+                    .coerceIn(h * 0.46f, dp.usableBottomPx - 20f * dp.density)
                 return Pair(tx, ty)
             }
         }
@@ -1101,6 +1352,14 @@ class AfreeBotService : AccessibilityService() {
         h: Int,
         dp: DeviceProfile
     ) {
+        if (isMessageScreenVisible(root, h)) {
+            BotTelemetry.log("Écran Message détecté → retour direct aux Shorts")
+            performSafeBack(cfg)
+            handler.postDelayed({
+                if (!abortIfOutsideAfree(cfg)) exitProfileToShorts(cfg, w, h, dp)
+            }, 440L)
+            return
+        }
         val isFirstProfileClick = profileTileIdx == 0
         val firstClickElapsedMs = if (isFirstProfileClick && profileFirstTileTappedAtMs > 0L) {
             android.os.SystemClock.elapsedRealtime() - profileFirstTileTappedAtMs
@@ -1171,7 +1430,7 @@ class AfreeBotService : AccessibilityService() {
 
         val afterProfileShort = {
             if (!abortIfOutsideAfree(cfg)) {
-                performGlobalAction(GLOBAL_ACTION_BACK)
+                performSafeBack(cfg)
                 profileTileIdx++
                 currentStep = Step.PROFILE_GRID
                 scheduleNextStep(480L)
@@ -1208,11 +1467,11 @@ class AfreeBotService : AccessibilityService() {
         skipProfileOpenForCurrentShort = true
         BotTelemetry.statusText = "Retour aux Shorts..."
         updateOverlayUi()
-        performGlobalAction(GLOBAL_ACTION_BACK)
+        performSafeBack(cfg)
         handler.postDelayed({
             if (abortIfOutsideAfree(cfg)) return@postDelayed
-            if (isProfileWallVisible(rootInActiveWindow)) {
-                performGlobalAction(GLOBAL_ACTION_BACK)
+            if (isProfileWallVisible(currentAfreeRoot(cfg))) {
+                performSafeBack(cfg)
                 handler.postDelayed({
                     if (abortIfOutsideAfree(cfg)) return@postDelayed
                     currentStep = Step.SHORTS_FEED
@@ -1265,7 +1524,7 @@ class AfreeBotService : AccessibilityService() {
                 BotTelemetry.log("Sortie boucle lecteur/profil (RETOUR #$abortVideoBackAttempts)")
                 BotTelemetry.statusText = "Retour liste Vidéos..."
                 updateOverlayUi()
-                performGlobalAction(GLOBAL_ACTION_BACK)
+                performSafeBack(cfg)
                 scheduleNextStep(520L)
                 return
             }
@@ -1284,7 +1543,7 @@ class AfreeBotService : AccessibilityService() {
             BotTelemetry.log("Sortie d'un profil → retour liste Vidéos")
             abortVideoToFeedPending = true
             abortVideoBackAttempts = 1
-            performGlobalAction(GLOBAL_ACTION_BACK)
+            performSafeBack(cfg)
             scheduleNextStep(520L)
             return
         }
@@ -1389,7 +1648,7 @@ class AfreeBotService : AccessibilityService() {
             updateOverlayUi()
             abortVideoToFeedPending = true
             abortVideoBackAttempts = 1
-            performGlobalAction(GLOBAL_ACTION_BACK)
+            performSafeBack(cfg)
             currentStep = Step.VIDEOS_FEED
             scheduleNextStep(540L)
             return
@@ -1423,7 +1682,7 @@ class AfreeBotService : AccessibilityService() {
             BotTelemetry.log("Lecteur non détecté → retour liste Vidéos")
             abortVideoToFeedPending = true
             abortVideoBackAttempts = 1
-            performGlobalAction(GLOBAL_ACTION_BACK)
+            performSafeBack(cfg)
             currentStep = Step.VIDEOS_FEED
             scheduleNextStep(520L)
             return
@@ -1452,7 +1711,7 @@ class AfreeBotService : AccessibilityService() {
             if (!abortIfOutsideAfree(cfg)) {
                 abortVideoToFeedPending = true
                 abortVideoBackAttempts = 1
-                performGlobalAction(GLOBAL_ACTION_BACK)
+                performSafeBack(cfg)
                 currentStep = Step.VIDEOS_FEED
                 scheduleNextStep(500L)
             }
@@ -1512,7 +1771,7 @@ class AfreeBotService : AccessibilityService() {
         queue.add(root)
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
-            n.getBoundsInScreen(rect)
+            nodeBoundsLocal(n, rect)
             val txt = nodeTextAll(n).lowercase()
             if (txt.contains("mentions j'aime") || txt.contains("mention j'aime")) {
                 return true
@@ -1544,7 +1803,7 @@ class AfreeBotService : AccessibilityService() {
             val n = queue.removeFirst()
             val txt = nodeTextAll(n)
             if (txt.isNotEmpty() && txt.length <= 90) {
-                n.getBoundsInScreen(rect)
+                nodeBoundsLocal(n, rect)
                 if (rect.top in bandMin..bandMax && !parts.contains(txt)) {
                     parts.add(txt)
                     if (parts.size >= 3) break
@@ -1601,7 +1860,7 @@ class AfreeBotService : AccessibilityService() {
             queue.add(root)
             while (queue.isNotEmpty()) {
                 val n = queue.removeFirst()
-                n.getBoundsInScreen(rect)
+                nodeBoundsLocal(n, rect)
                 val txt = nodeTextAll(n)
                 val low = txt.lowercase()
 
@@ -1696,7 +1955,7 @@ class AfreeBotService : AccessibilityService() {
         queue.add(root)
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
-            n.getBoundsInScreen(rect)
+            nodeBoundsLocal(n, rect)
             val txt = nodeTextAll(n).lowercase()
             if (txt.contains("mentions j'aime") || txt.contains("mention j'aime")) {
                 if (rect.bottom > likesTextBottom) likesTextBottom = rect.bottom
@@ -1738,7 +1997,7 @@ class AfreeBotService : AccessibilityService() {
             queue.add(root)
             while (queue.isNotEmpty()) {
                 val n = queue.removeFirst()
-                n.getBoundsInScreen(rect)
+                nodeBoundsLocal(n, rect)
                 val txt = nodeTextAll(n).lowercase()
                 if (txt.contains("mentions j'aime") || txt.contains("mention j'aime")) {
                     if (rect.bottom > likesTextBottom) likesTextBottom = rect.bottom
@@ -1791,7 +2050,7 @@ class AfreeBotService : AccessibilityService() {
         queue.add(root)
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
-            n.getBoundsInScreen(rect)
+            nodeBoundsLocal(n, rect)
             val txt = nodeTextAll(n).lowercase()
             if (txt.contains("mentions j'aime") || txt.contains("mention j'aime")) {
                 hasVideoLikesMeta = true
@@ -1811,6 +2070,119 @@ class AfreeBotService : AccessibilityService() {
         return hasCommentsHeader && !hasVideoLikesMeta
     }
 
+    private fun isMessageScreenVisible(root: AccessibilityNodeInfo?, h: Int): Boolean {
+        if (root == null) return false
+        val rect = Rect()
+        var hasMessageHeader = false
+        var hasChatInput = false
+        var hasProfileMarkers = false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            nodeBoundsLocal(n, rect)
+            val txt = nodeTextAll(n).lowercase().trim()
+            if (txt == "abonnés" || txt == "abonnements" || txt.contains("bloquer l'utilisateur")) {
+                hasProfileMarkers = true
+            }
+            if ((txt == "message" || txt == "messages" || txt == "nouveau message") &&
+                rect.centerY() in 0..(h * 0.18f).toInt()
+            ) {
+                hasMessageHeader = true
+            }
+            if (txt.contains("envoyer un message") || txt.contains("écrire un message") ||
+                txt.contains("write a message") || txt.contains("taper un message")
+            ) {
+                hasChatInput = true
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return !hasProfileMarkers && (hasChatInput || hasMessageHeader)
+    }
+
+    private fun performSafeBack(cfg: BotConfig, onDone: (() -> Unit)? = null) {
+        if (!activeWindowIsFloating && focusedIsAfree) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            onDone?.invoke()
+            return
+        }
+        val winTarget = resolveAfreeWindow(cfg)
+        val root = winTarget?.root ?: activeAfreeRoot
+        val w = if (winTarget != null && winTarget.bounds.width() > 0) winTarget.bounds.width() else activeWindowRect.width()
+        val h = if (winTarget != null && winTarget.bounds.height() > 0) winTarget.bounds.height() else activeWindowRect.height()
+
+        if (winTarget != null && !winTarget.isFloating && winTarget.focusedIsAfree) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            onDone?.invoke()
+            return
+        }
+
+        if (root != null && w > 0 && h > 0) {
+            val rect = Rect()
+            var backNode: AccessibilityNodeInfo? = null
+            var topLeftTarget: Pair<Float, Float>? = null
+            var topRightTarget: Pair<Float, Float>? = null
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            while (queue.isNotEmpty()) {
+                val n = queue.removeFirst()
+                nodeBoundsLocal(n, rect)
+                if (rect.width() in 10..(w * 0.25f).toInt() &&
+                    rect.height() in 10..(h * 0.16f).toInt() &&
+                    rect.centerY() in (h * 0.01f).toInt()..(h * 0.14f).toInt()
+                ) {
+                    val txt = nodeTextAll(n).lowercase()
+                    if (txt.contains("retour") || txt.contains("back") || txt.contains("fermer") ||
+                        txt.contains("close") || txt.contains("navigate up") || txt == "←" || txt == "✕" || txt == "x"
+                    ) {
+                        backNode = n
+                        break
+                    }
+                    if (n.isClickable) {
+                        if (rect.centerX() <= (w * 0.22f).toInt() && topLeftTarget == null) {
+                            topLeftTarget = Pair(rect.centerX().toFloat(), rect.centerY().toFloat())
+                        } else if (rect.centerX() >= (w * 0.78f).toInt() && topRightTarget == null) {
+                            topRightTarget = Pair(rect.centerX().toFloat(), rect.centerY().toFloat())
+                        }
+                    }
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+            if (backNode != null) {
+                nodeBoundsLocal(backNode, rect)
+                if (backNode.isClickable && backNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    onDone?.invoke()
+                    return
+                }
+                performAiTap(rect.centerX().toFloat(), rect.centerY().toFloat(), 3f, 3f) {
+                    onDone?.invoke()
+                }
+                return
+            }
+            val chosen = if (currentStep == Step.VIDEO_PLAYER || currentStep == Step.VIDEOS_FEED) {
+                topRightTarget ?: topLeftTarget
+            } else {
+                topLeftTarget ?: topRightTarget
+            }
+            if (chosen != null) {
+                performAiTap(chosen.first, chosen.second, 3f, 3f) {
+                    onDone?.invoke()
+                }
+                return
+            }
+        }
+
+        if (w > 0 && h > 0) {
+            val fx = if (currentStep == Step.VIDEO_PLAYER || currentStep == Step.VIDEOS_FEED) w * 0.94f else w * 0.065f
+            val fy = h * 0.055f
+            performAiTap(fx, fy, 3f, 3f) {
+                onDone?.invoke()
+            }
+        } else {
+            onDone?.invoke()
+        }
+    }
+
     private fun findShortHeartByAccessibility(
         root: AccessibilityNodeInfo?,
         w: Int,
@@ -1827,7 +2199,7 @@ class AfreeBotService : AccessibilityService() {
         queue.add(root)
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
-            n.getBoundsInScreen(rect)
+            nodeBoundsLocal(n, rect)
             val txt = nodeTextAll(n).lowercase()
             if (rect.centerX() >= (w * 0.84f).toInt() && rect.centerY() in (h * 0.48f).toInt()..(h * 0.84f).toInt()) {
                 if (txt.contains("comment")) {
@@ -1868,7 +2240,7 @@ class AfreeBotService : AccessibilityService() {
             val n = queue.removeFirst()
             val txt = nodeTextAll(n).trim()
             if (txt.length in 3..50) {
-                n.getBoundsInScreen(rect)
+                nodeBoundsLocal(n, rect)
                 if (rect.centerY() in (h * 0.64f).toInt()..(h * 0.86f).toInt() && rect.centerX() < w * 0.78f) {
                     if (!parts.contains(txt)) parts.add(txt)
                     if (parts.size >= 2) break
@@ -1893,7 +2265,7 @@ class AfreeBotService : AccessibilityService() {
             val maxTileW = (w * 0.38f).toInt()
             val minTileH = (w * 0.24f).toInt()
             val maxTileH = (h * 0.34f).toInt()
-            val minTileTop = dp.statusBarPx + (h * 0.36f).toInt()
+            val minTileTop = maxOf(dp.statusBarPx + (h * 0.28f).toInt(), (h * 0.41f).toInt())
             val queue = ArrayDeque<AccessibilityNodeInfo>()
             queue.add(root)
             while (queue.isNotEmpty()) {
@@ -1908,7 +2280,7 @@ class AfreeBotService : AccessibilityService() {
                 ) {
                     return true
                 }
-                n.getBoundsInScreen(rect)
+                nodeBoundsLocal(n, rect)
                 if (rect.width() in minTileW..maxTileW &&
                     rect.height() in minTileH..maxTileH &&
                     rect.top >= minTileTop &&
@@ -1927,49 +2299,82 @@ class AfreeBotService : AccessibilityService() {
         return false
     }
 
+    private fun isUiActionWord(low: String): Boolean {
+        return low == "suivre" || low == "follow" || low == "abonnés" || low == "abonnements" ||
+            low == "shorts" || low == "vidéos" || low == "chaînes" || low == "j'aime" ||
+            low == "partager" || low == "signaler" || low == "commentaire" || low == "commentaires" ||
+            low.all { it.isDigit() || it == '.' || it == ',' || it == 'k' || it == 'm' }
+    }
+
     private fun extractShortHandle(root: AccessibilityNodeInfo?, w: Int, h: Int): String? {
         if (root == null) return null
         val rect = Rect()
-        var fallback: String? = null
+        var fallbackAt: String? = null
+        var fallbackName: String? = null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
             val txt = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
+            if (txt.isEmpty()) {
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+                continue
+            }
+            nodeBoundsLocal(n, rect)
             if (txt.startsWith("@") && txt.length in 3..40 && !txt.contains(" ")) {
-                n.getBoundsInScreen(rect)
                 if (rect.centerY() > h * 0.50f && rect.centerX() < w * 0.78f) {
                     return txt
                 }
-                if (fallback == null) fallback = txt
+                if (fallbackAt == null) fallbackAt = txt
+            } else if (fallbackName == null &&
+                txt.length in 3..28 &&
+                !txt.contains(" ") &&
+                rect.centerY() in (h * 0.72f).toInt()..(h * 0.87f).toInt() &&
+                rect.centerX() in (w * 0.05f).toInt()..(w * 0.72f).toInt() &&
+                !isUiActionWord(txt.lowercase())
+            ) {
+                fallbackName = "@$txt"
             }
             for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
         }
-        return fallback
+        return fallbackAt ?: fallbackName
     }
 
     private fun findAuthorHandleCenter(root: AccessibilityNodeInfo?, w: Int, h: Int): Pair<Float, Float>? {
         if (root == null) return null
         val rect = Rect()
-        var fallback: Pair<Float, Float>? = null
+        var fallbackAt: Pair<Float, Float>? = null
+        var fallbackName: Pair<Float, Float>? = null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
             val txt = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
-            if (txt.startsWith("@") && txt.length in 3..40 && !txt.contains(" ")) {
-                n.getBoundsInScreen(rect)
-                if (rect.width() > 0 && rect.height() > 0) {
-                    val center = Pair(rect.centerX().toFloat(), rect.centerY().toFloat())
+            if (txt.isEmpty()) {
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+                continue
+            }
+            nodeBoundsLocal(n, rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                val center = Pair(rect.centerX().toFloat(), rect.centerY().toFloat())
+                if (txt.startsWith("@") && txt.length in 3..40 && !txt.contains(" ")) {
                     if (rect.centerY() > h * 0.50f && rect.centerX() < w * 0.78f) {
                         return center
                     }
-                    if (fallback == null) fallback = center
+                    if (fallbackAt == null) fallbackAt = center
+                } else if (fallbackName == null &&
+                    txt.length in 3..28 &&
+                    !txt.contains(" ") &&
+                    rect.centerY() in (h * 0.72f).toInt()..(h * 0.87f).toInt() &&
+                    rect.centerX() in (w * 0.05f).toInt()..(w * 0.72f).toInt() &&
+                    !isUiActionWord(txt.lowercase())
+                ) {
+                    fallbackName = center
                 }
             }
             for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
         }
-        return fallback
+        return fallbackAt ?: fallbackName
     }
 
     private fun isProfileWallVisible(root: AccessibilityNodeInfo?): Boolean {
@@ -1999,7 +2404,7 @@ class AfreeBotService : AccessibilityService() {
             val n = queue.removeFirst()
             val txt = nodeTextAll(n).lowercase()
             if (txt == "chaînes" || txt == "vidéos" || txt == "shorts") {
-                n.getBoundsInScreen(rect)
+                nodeBoundsLocal(n, rect)
                 if (rect.centerY() > h * 0.78f) {
                     return true
                 }
@@ -2027,7 +2432,7 @@ class AfreeBotService : AccessibilityService() {
         queue.add(root)
         while (queue.isNotEmpty()) {
             val n = queue.removeFirst()
-            n.getBoundsInScreen(rect)
+            nodeBoundsLocal(n, rect)
             // Strict button-sized check only — ignores large container ViewGroups
             val isButtonSized = rect.width() in 12..320 && rect.height() in 12..260
             val nearTarget = isButtonSized &&
@@ -2063,12 +2468,14 @@ class AfreeBotService : AccessibilityService() {
             return
         }
         val elapsed = System.currentTimeMillis() - lastScreenshotAtMs
-        if (elapsed in 0..330L) {
+        if (elapsed in 0..210L) {
             handler.postDelayed({
                 checkHeartOrWhiteHeader(cx, cy, screenW, screenH, radiusX, radiusY, retryOnThrottle, callback)
-            }, 340L - elapsed)
+            }, 220L - elapsed)
             return
         }
+        val offX = if (activeWindowRect.width() > 0) activeWindowRect.left else 0
+        val offY = if (activeWindowRect.height() > 0) activeWindowRect.top else 0
         lastScreenshotAtMs = System.currentTimeMillis()
         try {
             takeScreenshot(
@@ -2087,18 +2494,20 @@ class AfreeBotService : AccessibilityService() {
                             }
                             if (softBmp != null) {
                                 if (screenW > 10 && screenH > 10) {
-                                    val p1 = softBmp.getPixel((screenW * 0.20f).toInt().coerceIn(0, softBmp.width - 1), (screenH * 0.14f).toInt().coerceIn(0, softBmp.height - 1))
-                                    val p2 = softBmp.getPixel((screenW * 0.80f).toInt().coerceIn(0, softBmp.width - 1), (screenH * 0.14f).toInt().coerceIn(0, softBmp.height - 1))
+                                    val p1 = softBmp.getPixel((offX + (screenW * 0.20f).toInt()).coerceIn(0, softBmp.width - 1), (offY + (screenH * 0.14f).toInt()).coerceIn(0, softBmp.height - 1))
+                                    val p2 = softBmp.getPixel((offX + (screenW * 0.80f).toInt()).coerceIn(0, softBmp.width - 1), (offY + (screenH * 0.14f).toInt()).coerceIn(0, softBmp.height - 1))
                                     isWhiteHeader = Color.red(p1) > 240 && Color.green(p1) > 240 && Color.blue(p1) > 240 &&
                                         Color.red(p2) > 240 && Color.green(p2) > 240 && Color.blue(p2) > 240
                                 }
 
+                                val absCx = offX + cx
+                                val absCy = offY + cy
                                 // Orange AFree saturé (exclut rouge STOP et tons peau)
                                 var orangeHits = 0
-                                val startX = (cx - radiusX).coerceAtLeast(0)
-                                val endX = (cx + radiusX).coerceAtMost(softBmp.width - 1)
-                                val startY = (cy - radiusY).coerceAtLeast(0)
-                                val endY = (cy + radiusY).coerceAtMost(softBmp.height - 1)
+                                val startX = (absCx - radiusX).coerceAtLeast(0)
+                                val endX = (absCx + radiusX).coerceAtMost(softBmp.width - 1)
+                                val startY = (absCy - radiusY).coerceAtLeast(0)
+                                val endY = (absCy + radiusY).coerceAtMost(softBmp.height - 1)
                                 var y = startY
                                 while (y <= endY) {
                                     var x = startX
@@ -2131,7 +2540,7 @@ class AfreeBotService : AccessibilityService() {
                         if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retryOnThrottle) {
                             handler.postDelayed({
                                 checkHeartOrWhiteHeader(cx, cy, screenW, screenH, radiusX, radiusY, false, callback)
-                            }, 420L)
+                            }, 300L)
                         } else {
                             handler.post { callback(false, false) }
                         }
@@ -2155,7 +2564,7 @@ class AfreeBotService : AccessibilityService() {
             performAiTap(aiTabPos.first, aiTabPos.second, 12f, 5f) {}
             return
         }
-        val root = rootInActiveWindow
+        val root = currentAfreeRoot()
         if (root != null) {
             val rect = Rect()
             val queue = ArrayDeque<AccessibilityNodeInfo>()
@@ -2164,7 +2573,7 @@ class AfreeBotService : AccessibilityService() {
                 val node = queue.removeFirst()
                 val txt = nodeTextAll(node)
                 if (txt.equals(label, ignoreCase = true)) {
-                    node.getBoundsInScreen(rect)
+                    nodeBoundsLocal(node, rect)
                     if (rect.width() > 0 && rect.height() > 0 && rect.centerY() > h * 0.78f) {
                         performAiTap(rect.centerX().toFloat(), rect.centerY().toFloat(), 10f, 4f) {}
                         return
@@ -2183,10 +2592,12 @@ class AfreeBotService : AccessibilityService() {
         jitterY: Float,
         onComplete: () -> Unit
     ) {
+        val offX = if (activeWindowRect.width() > 0) activeWindowRect.left.toFloat() else 0f
+        val offY = if (activeWindowRect.height() > 0) activeWindowRect.top.toFloat() else 0f
         val dx = (Random.nextFloat() * 2f - 1f) * jitterX
         val dy = (Random.nextFloat() * 2f - 1f) * jitterY
-        val tx = (cx + dx).coerceAtLeast(4f)
-        val ty = (cy + dy).coerceAtLeast(4f)
+        val tx = (offX + cx + dx).coerceAtLeast(4f)
+        val ty = (offY + cy + dy).coerceAtLeast(4f)
         val dur = 48L + Random.nextLong(26L)
         val path = Path().apply { moveTo(tx, ty) }
         val gesture = GestureDescription.Builder()
@@ -2200,6 +2611,8 @@ class AfreeBotService : AccessibilityService() {
     }
 
     private fun performScrollNext(w: Int, h: Int, dp: DeviceProfile, onComplete: () -> Unit) {
+        val offX = if (activeWindowRect.width() > 0) activeWindowRect.left.toFloat() else 0f
+        val offY = if (activeWindowRect.height() > 0) activeWindowRect.top.toFloat() else 0f
         val startX = w * (0.38f + Random.nextFloat() * 0.24f)
         val endX = (startX + (Random.nextFloat() - 0.5f) * 32f).coerceIn(w * 0.28f, w * 0.72f)
         val y1 = (dp.usableBottomPx - (72f + Random.nextFloat() * 34f) * dp.density).coerceIn(h * 0.66f, h * 0.84f)
@@ -2207,8 +2620,8 @@ class AfreeBotService : AccessibilityService() {
         val midX = (startX + endX) * 0.5f + (Random.nextFloat() - 0.5f) * 26f
         val midY = (y1 + y2) * 0.5f
         val path = Path().apply {
-            moveTo(startX, y1)
-            quadTo(midX, midY, endX, y2)
+            moveTo(offX + startX, offY + y1)
+            quadTo(offX + midX, offY + midY, offX + endX, offY + y2)
         }
         val dur = 160L + Random.nextLong(48L)
         val gesture = GestureDescription.Builder()
@@ -2230,11 +2643,17 @@ class AfreeBotService : AccessibilityService() {
         holdDurationMs: Long,
         onComplete: () -> Unit
     ) {
-        val midX = (x1 + x2) * 0.5f + (Random.nextFloat() - 0.5f) * 18f
-        val midY = (y1 + y2) * 0.5f
+        val offX = if (activeWindowRect.width() > 0) activeWindowRect.left.toFloat() else 0f
+        val offY = if (activeWindowRect.height() > 0) activeWindowRect.top.toFloat() else 0f
+        val sx1 = offX + x1
+        val sy1 = offY + y1
+        val sx2 = offX + x2
+        val sy2 = offY + y2
+        val midX = (sx1 + sx2) * 0.5f + (Random.nextFloat() - 0.5f) * 18f
+        val midY = (sy1 + sy2) * 0.5f
         val dragPath = Path().apply {
-            moveTo(x1, y1)
-            quadTo(midX, midY, x2, y2)
+            moveTo(sx1, sy1)
+            quadTo(midX, midY, sx2, sy2)
         }
         val dragStroke = GestureDescription.StrokeDescription(dragPath, 0L, dragDurationMs, true)
         val dragGesture = GestureDescription.Builder().addStroke(dragStroke).build()
@@ -2242,8 +2661,8 @@ class AfreeBotService : AccessibilityService() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 try {
                     val holdPath = Path().apply {
-                        moveTo(x2, y2)
-                        lineTo(x2, (y2 - 2f).coerceAtLeast(1f))
+                        moveTo(sx2, sy2)
+                        lineTo(sx2, (sy2 - 2f).coerceAtLeast(1f))
                     }
                     val holdStroke = dragStroke.continueStroke(holdPath, 0L, holdDurationMs, false)
                     val holdGesture = GestureDescription.Builder().addStroke(holdStroke).build()
@@ -2308,7 +2727,7 @@ class AfreeBotService : AccessibilityService() {
                 setTextColor(0xFF06281E.toInt())
                 setPadding(18, 8, 18, 8)
                 setOnClickListener {
-                    if (BotTelemetry.botRunning) stopTask("Arrêt flottant") else startTask()
+                    if (BotTelemetry.botRunning || BotTelemetry.botAutoPaused) stopTask("Arrêt flottant") else startTask()
                 }
             }
 
@@ -2339,6 +2758,7 @@ class AfreeBotService : AccessibilityService() {
             overlayView = box
             overlayLabel = label
             overlayBtn = btn
+            overlayParams = params
         } catch (e: Exception) {
             BotTelemetry.log("Overlay non affiché : ${e.message}")
         }
@@ -2347,17 +2767,35 @@ class AfreeBotService : AccessibilityService() {
     private fun updateOverlayUi() {
         handler.post {
             val vpnTag = if (BotTelemetry.vpnRunning) "VPN" else "NO-VPN"
-            val aiTag = if (BotTelemetry.botRunning) " [$lastAiShortTag]" else ""
+            val modeFlags = buildString {
+                if (activeWindowIsFloating) append(" FLOT")
+                if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) append(" PAY")
+            }
+            val stateTag = when {
+                BotTelemetry.botRunning -> " [$lastAiShortTag$modeFlags]"
+                BotTelemetry.botAutoPaused -> " [PAUSE$modeFlags]"
+                else -> ""
+            }
             val activeTimeStr = BotTelemetry.formatActiveDuration()
             overlayLabel?.text =
-                "$activeTimeStr · ${BotTelemetry.likesCount.get()}❤️ ${BotTelemetry.skippedAlreadyLiked.get()}⏭ $vpnTag$aiTag"
-            overlayBtn?.text = if (BotTelemetry.botRunning) "STOP" else "GO"
-            overlayBtn?.setBackgroundColor(
-                if (BotTelemetry.botRunning) 0xFFEF4444.toInt() else 0xFF10B981.toInt()
-            )
-            overlayBtn?.setTextColor(
-                if (BotTelemetry.botRunning) 0xFFFFFFFF.toInt() else 0xFF06281E.toInt()
-            )
+                "$activeTimeStr · ${BotTelemetry.likesCount.get()}❤️ ${BotTelemetry.skippedAlreadyLiked.get()}⏭ $vpnTag$stateTag"
+            when {
+                BotTelemetry.botRunning -> {
+                    overlayBtn?.text = "STOP"
+                    overlayBtn?.setBackgroundColor(0xFFEF4444.toInt())
+                    overlayBtn?.setTextColor(0xFFFFFFFF.toInt())
+                }
+                BotTelemetry.botAutoPaused -> {
+                    overlayBtn?.text = "PAUSE"
+                    overlayBtn?.setBackgroundColor(0xFFF59E0B.toInt())
+                    overlayBtn?.setTextColor(0xFF1C1917.toInt())
+                }
+                else -> {
+                    overlayBtn?.text = "GO"
+                    overlayBtn?.setBackgroundColor(0xFF10B981.toInt())
+                    overlayBtn?.setTextColor(0xFF06281E.toInt())
+                }
+            }
         }
     }
 

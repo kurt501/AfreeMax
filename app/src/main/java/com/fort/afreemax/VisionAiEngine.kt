@@ -25,9 +25,11 @@ data class AiScreenAnalysis(
     val videosTabPos: Pair<Float, Float>?,
     val shortHeartPos: Pair<Float, Float>?,
     val shortHeartOrange: Boolean,
+    val shortAuthorFingerprint: IntArray?,
     val authorPos: Pair<Float, Float>?,
     val videoHeartPos: Pair<Float, Float>?,
     val videoHeartOrange: Boolean,
+    val hintOrange: Boolean,
     val videoCards: List<Rect>,
     val videoPlayTargets: List<Pair<Float, Float>>,
     val isTopCardClipped: Boolean,
@@ -112,10 +114,25 @@ object VisionAiEngine {
         return false
     }
 
-    fun analyze(bmp: Bitmap, dp: DeviceProfile): AiScreenAnalysis {
+    fun analyze(
+        bmp: Bitmap,
+        dp: DeviceProfile,
+        hintCheck: Triple<Float, Float, Pair<Int, Int>>? = null
+    ): AiScreenAnalysis {
         val w = bmp.width.coerceAtLeast(1)
         val h = bmp.height.coerceAtLeast(1)
-        val step = (3f * dp.density).toInt().coerceIn(3, 8)
+        val step = (3f * dp.density).toInt().coerceIn(2, 8)
+        val hintOrange = if (hintCheck != null) {
+            checkOrangeAt(
+                bmp,
+                hintCheck.first.toInt(),
+                hintCheck.second.toInt(),
+                hintCheck.third.first.coerceAtLeast(10),
+                hintCheck.third.second.coerceAtLeast(10)
+            )
+        } else {
+            false
+        }
 
         // 1. Détecter la barre du bas et le centre réel du bouton orange '+'
         var plusTopY = -1
@@ -292,6 +309,11 @@ object VisionAiEngine {
         } else {
             null
         }
+        val shortAuthorFp = if (screen == AiScreenType.SHORTS_FEED) {
+            extractShortAuthorFingerprint(bmp, w, h, tabsBarY)
+        } else {
+            null
+        }
 
         val shortTag = when (screen) {
             AiScreenType.SHORTS_FEED -> "S"
@@ -334,9 +356,11 @@ object VisionAiEngine {
             videosTabPos = videosTabPos,
             shortHeartPos = shortHeartPos,
             shortHeartOrange = shortHeartOrange,
+            shortAuthorFingerprint = shortAuthorFp,
             authorPos = authorPos,
             videoHeartPos = videoHeartPos,
             videoHeartOrange = videoHeartOrange,
+            hintOrange = hintOrange,
             videoCards = videoCards,
             videoPlayTargets = videoPlayTargets,
             isTopCardClipped = isTopCardClipped,
@@ -792,16 +816,39 @@ object VisionAiEngine {
         return out
     }
 
-    private fun detectVideoPlayerHeartPill(bmp: Bitmap, w: Int, h: Int, dp: DeviceProfile): Pair<Float, Float>? {
-        val yStart = (h * 0.36f).toInt().coerceIn(0, bmp.height - 1)
+    private fun extractShortAuthorFingerprint(bmp: Bitmap, w: Int, h: Int, tabsBarY: Float?): IntArray {
+        val out = IntArray(24)
+        var idx = 0
+        val yBase = (tabsBarY ?: (h * 0.88f)).toInt()
+        val yMin = (yBase - (h * 0.14f).toInt()).coerceIn(0, bmp.height - 1)
+        val yMax = (yBase - (h * 0.03f).toInt()).coerceIn(yMin + 4, bmp.height - 1)
+        for (ry in 0 until 3) {
+            val y = (yMin + (yMax - yMin) * (ry + 0.5f) / 3f).toInt().coerceIn(0, bmp.height - 1)
+            for (cx in 0 until 8) {
+                val x = (w * (0.05f + 0.075f * cx)).toInt().coerceIn(0, bmp.width - 1)
+                val px = bmp.getPixel(x, y)
+                out[idx++] = (Color.red(px) * 3 + Color.green(px) * 4 + Color.blue(px) * 2) / 9
+            }
+        }
+        return out
+    }
+
+    private fun findPillBandInRange(
+        bmp: Bitmap,
+        w: Int,
+        h: Int,
+        dp: DeviceProfile,
+        orangeOnly: Boolean
+    ): Pair<Float, Float>? {
+        val yStart = (h * 0.37f).toInt().coerceIn(0, bmp.height - 1)
         val yEnd = (h * 0.68f).toInt().coerceIn(yStart, bmp.height - 1)
         val scanLeft = (w * 0.04f).toInt()
         val scanRight = (w * 0.92f).toInt()
         val step = (3f * dp.density).toInt().coerceIn(2, 5)
-        val minPillW = (24f * dp.density).toInt()
+        val minPillW = (20f * dp.density).toInt().coerceAtLeast(10)
         val maxPillW = (w * 0.42f).toInt()
         val wideBoxW = (w * 0.46f).toInt()
-        val maxGapPx = (16f * dp.density).toInt()
+        val maxGapPx = if (orangeOnly) (8f * dp.density).toInt().coerceAtLeast(4) else (12f * dp.density).toInt().coerceAtLeast(6)
 
         val rowMatches = ArrayList<Triple<Int, Int, Int>>() // y, left, right
         var y = yStart
@@ -815,13 +862,13 @@ object VisionAiEngine {
             var x = scanLeft
             while (x <= scanRight) {
                 val px = bmp.getPixel(x, y)
-                val isPillPx = isGrayPill(px) || isAfreeOrange(px)
+                val isPillPx = if (orangeOnly) isAfreeOrange(px) else isGrayPill(px)
                 if (isPillPx) {
                     if (runStart == -1) runStart = x
                     runLast = x
                 } else if (runStart != -1 && (x - runLast) > maxGapPx) {
                     val runW = runLast - runStart
-                    if (runW > wideBoxW) {
+                    if (!orangeOnly && runW > wideBoxW) {
                         hasWideCommentBox = true
                         break
                     }
@@ -836,7 +883,7 @@ object VisionAiEngine {
             }
             if (!hasWideCommentBox && runStart != -1) {
                 val runW = runLast - runStart
-                if (runW > wideBoxW) {
+                if (!orangeOnly && runW > wideBoxW) {
                     hasWideCommentBox = true
                 } else {
                     val cx = (runStart + runLast) / 2
@@ -855,9 +902,8 @@ object VisionAiEngine {
 
         if (rowMatches.isEmpty()) return null
 
-        // Regrouper verticalement les lignes formant la pilule (hauteur typique 14dp..54dp), en ignorant les blocs isolés trop hauts/bas
-        val minBandSpan = (12f * dp.density).toInt()
-        val maxBandGap = (12f * dp.density).toInt()
+        val minBandSpan = (10f * dp.density).toInt().coerceAtLeast(6)
+        val maxBandGap = (12f * dp.density).toInt().coerceAtLeast(6)
         val bands = ArrayList<List<Triple<Int, Int, Int>>>()
         var current = ArrayList<Triple<Int, Int, Int>>()
         current.add(rowMatches[0])
@@ -874,7 +920,7 @@ object VisionAiEngine {
 
         val chosenBand = bands.firstOrNull {
             val midY = (it.first().first + it.last().first) / 2
-            midY in (h * 0.40f).toInt()..(h * 0.60f).toInt()
+            midY in (h * 0.40f).toInt()..(h * 0.62f).toInt()
         } ?: bands.firstOrNull() ?: return null
 
         val midEntry = chosenBand[chosenBand.size / 2]
@@ -883,8 +929,14 @@ object VisionAiEngine {
         return Pair(centerX, centerY)
     }
 
+    private fun detectVideoPlayerHeartPill(bmp: Bitmap, w: Int, h: Int, dp: DeviceProfile): Pair<Float, Float>? {
+        // Chercher d'abord une pilule strictement orange (évite la fusion horizontale avec 💬/↗/⚑)
+        return findPillBandInRange(bmp, w, h, dp, orangeOnly = true)
+            ?: findPillBandInRange(bmp, w, h, dp, orangeOnly = false)
+    }
+
     private fun detectProfileGridTiles(bmp: Bitmap, w: Int, h: Int, dp: DeviceProfile): List<Pair<Float, Float>> {
-        val yStart = (h * 0.43f).toInt().coerceIn(0, bmp.height - 1)
+        val yStart = (h * 0.44f).toInt().coerceIn(0, bmp.height - 1)
         val yEnd = (dp.usableBottomPx - 8).coerceIn(yStart + 40, bmp.height - 1)
         val step = (4f * dp.density).toInt().coerceIn(5, 12)
         val colSamplesX = arrayOf(
