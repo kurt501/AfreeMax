@@ -93,7 +93,14 @@ object VisionAiEngine {
         return close.toFloat() / a.size.toFloat()
     }
 
-    fun checkOrangeAt(bmp: Bitmap, cx: Int, cy: Int, radiusX: Int, radiusY: Int): Boolean {
+    fun checkOrangeAt(
+        bmp: Bitmap,
+        cx: Int,
+        cy: Int,
+        radiusX: Int,
+        radiusY: Int,
+        minHits: Int = 8
+    ): Boolean {
         var hits = 0
         val sx = (cx - radiusX).coerceAtLeast(0)
         val ex = (cx + radiusX).coerceAtMost(bmp.width - 1)
@@ -105,7 +112,7 @@ object VisionAiEngine {
             while (x <= ex) {
                 if (isAfreeOrange(bmp.getPixel(x, y))) {
                     hits++
-                    if (hits >= 8) return true
+                    if (hits >= minHits) return true
                 }
                 x += 2
             }
@@ -122,13 +129,15 @@ object VisionAiEngine {
         val w = bmp.width.coerceAtLeast(1)
         val h = bmp.height.coerceAtLeast(1)
         val step = (3f * dp.density).toInt().coerceIn(2, 8)
+        val minOrangeHits = if (dp.isFloatingWindow) 4 else 8
         val hintOrange = if (hintCheck != null) {
             checkOrangeAt(
                 bmp,
                 hintCheck.first.toInt(),
                 hintCheck.second.toInt(),
                 hintCheck.third.first.coerceAtLeast(10),
-                hintCheck.third.second.coerceAtLeast(10)
+                hintCheck.third.second.coerceAtLeast(10),
+                minHits = minOrangeHits
             )
         } else {
             false
@@ -140,7 +149,7 @@ object VisionAiEngine {
         var plusSumX = 0L
         val plusXMin = (w * 0.42f).toInt()
         val plusXMax = (w * 0.58f).toInt()
-        val navSearchStart = (h * 0.78f).toInt()
+        val navSearchStart = (h * (if (dp.isFloatingWindow) 0.72f else 0.78f)).toInt()
         val navSearchEnd = (dp.usableBottomPx - 4).coerceAtMost(h - 1)
         var py = navSearchStart
         while (py <= navSearchEnd) {
@@ -160,7 +169,7 @@ object VisionAiEngine {
             py += step
         }
 
-        val hasBottomNav = plusHits >= 6 && plusTopY > navSearchStart
+        val hasBottomNav = plusHits >= (if (dp.isFloatingWindow) 3 else 6) && plusTopY > navSearchStart
         val plusCenterX = if (hasBottomNav && plusHits > 0) (plusSumX.toFloat() / plusHits.toFloat()) else w * 0.50f
         val tabsBarY = if (hasBottomNav) {
             (plusTopY - 14f * dp.density).coerceIn(h * 0.78f, plusTopY - 4f)
@@ -207,10 +216,10 @@ object VisionAiEngine {
         val railBottom = if (hasBottomNav && tabsBarY != null) (tabsBarY - 14f * dp.density).toInt() else (dp.usableBottomPx - 16f * dp.density).toInt()
         val railTop = (h * 0.48f).toInt()
         val railClusters = detectRightRailClusters(bmp, w, railTop, railBottom.coerceAtLeast(railTop + 60), dp)
-        val heartRect = pickHeartFromRailStack(railClusters, h)
+        val heartRect = pickHeartFromRailStack(railClusters, h, allowLowerProfile = !hasBottomNav)
         val shortHeartPos = heartRect?.let { Pair(it.centerX().toFloat().coerceIn(w * 0.90f, w * 0.97f), it.centerY().toFloat()) }
         val shortHeartOrange = if (shortHeartPos != null) {
-            checkOrangeAt(bmp, shortHeartPos.first.toInt(), shortHeartPos.second.toInt(), dp.shortRadiusX + 6, dp.shortRadiusY + 6)
+            checkOrangeAt(bmp, shortHeartPos.first.toInt(), shortHeartPos.second.toInt(), dp.shortRadiusX + 6, dp.shortRadiusY + 6, minHits = minOrangeHits)
         } else {
             false
         }
@@ -268,7 +277,7 @@ object VisionAiEngine {
         if (!hasBottomNav && midWhite >= 0.72f && topWhite < 0.70f) {
             videoHeartPos = detectVideoPlayerHeartPill(bmp, w, h, dp)
             if (videoHeartPos != null) {
-                videoHeartOrange = checkOrangeAt(bmp, videoHeartPos.first.toInt(), videoHeartPos.second.toInt(), dp.videoRadiusX, dp.videoRadiusY)
+                videoHeartOrange = checkOrangeAt(bmp, videoHeartPos.first.toInt(), videoHeartPos.second.toInt(), dp.videoRadiusX, dp.videoRadiusY, minHits = minOrangeHits)
             }
         }
 
@@ -499,8 +508,8 @@ object VisionAiEngine {
     ): List<Pair<Float, Float>> {
         val sx = (w * 0.45f).toInt().coerceIn(0, bmp.width - 1)
         val ex = (w * 0.55f).toInt().coerceIn(sx, bmp.width - 1)
-        val xStep = 3
-        val yStep = 3
+        val xStep = if (dp.isFloatingWindow) 2 else 3
+        val yStep = if (dp.isFloatingWindow) 2 else 3
         val bandRows = ArrayList<Pair<Int, Int>>() // y, sumX/count
         var y = yStart.coerceIn(0, bmp.height - 1)
         val limitY = yEnd.coerceIn(y, bmp.height - 1)
@@ -526,16 +535,18 @@ object VisionAiEngine {
                 x += xStep
             }
             // Cercle gris foncé centré contenant éventuellement le triangle blanc ▷
-            if (darkHits >= 4 && (darkHits + brightHits) >= 6) {
+            val reqDark = if (dp.isFloatingWindow) 2 else 4
+            val reqSum = if (dp.isFloatingWindow) 4 else 6
+            if (darkHits >= reqDark && (darkHits + brightHits) >= reqSum) {
                 bandRows.add(Pair(y, sumX / darkHits))
             }
             y += yStep
         }
 
         if (bandRows.isEmpty()) return emptyList()
-        val maxGap = (7f * dp.density).toInt().coerceAtLeast(10)
-        val minSpan = (14f * dp.density).toInt().coerceAtLeast(24)
-        val maxSpan = (54f * dp.density).toInt().coerceAtLeast(110)
+        val maxGap = (7f * dp.density).toInt().coerceAtLeast(if (dp.isFloatingWindow) 5 else 10)
+        val minSpan = (14f * dp.density).toInt().coerceAtLeast(if (dp.isFloatingWindow) 10 else 24)
+        val maxSpan = (54f * dp.density).toInt().coerceAtLeast(if (dp.isFloatingWindow) 48 else 110)
 
         val out = ArrayList<Pair<Float, Float>>()
         var cStart = bandRows[0].first
@@ -645,9 +656,9 @@ object VisionAiEngine {
         }
         if (rowData.isEmpty()) return emptyList()
 
-        val maxGap = (12f * dp.density).toInt().coerceAtLeast(22)
-        val minSpan = (8f * dp.density).toInt().coerceIn(14, 18)
-        val maxSpan = (55f * dp.density).toInt().coerceAtLeast(110)
+        val maxGap = (12f * dp.density).toInt().coerceAtLeast(if (dp.isFloatingWindow) 8 else 22)
+        val minSpan = (8f * dp.density).toInt().coerceIn(if (dp.isFloatingWindow) 6 else 14, 18)
+        val maxSpan = (55f * dp.density).toInt().coerceAtLeast(if (dp.isFloatingWindow) 48 else 110)
         val clusters = ArrayList<Rect>()
         var cStart = rowData[0].first
         var cPrev = rowData[0].first
@@ -681,14 +692,19 @@ object VisionAiEngine {
         return clusters
     }
 
-    private fun pickHeartFromRailStack(clusters: List<Rect>, h: Int): Rect? {
+    private fun pickHeartFromRailStack(
+        clusters: List<Rect>,
+        h: Int,
+        allowLowerProfile: Boolean = false
+    ): Rect? {
         if (clusters.isEmpty()) return null
+        val maxHeartRatio = if (allowLowerProfile) 0.77f else 0.69f
         val inBand = clusters.filter { it.centerY() in (h * 0.48f).toInt()..(h * 0.86f).toInt() }
         if (inBand.isEmpty()) return null
         if (inBand.size == 1) {
             val single = inBand[0]
             // Rejeter tout bouton isolé trop bas (💬 Commentaires / ↗ Partager)
-            return if (single.centerY() in (h * 0.51f).toInt()..(h * 0.67f).toInt()) single else null
+            return if (single.centerY() in (h * 0.51f).toInt()..(h * (if (allowLowerProfile) 0.75f else 0.67f)).toInt()) single else null
         }
         // Remonter depuis le bouton du bas le long de la pile régulière (espacement ~3.8%..11% de h)
         val minStep = (h * 0.038f).toInt()
@@ -705,10 +721,10 @@ object VisionAiEngine {
             }
         }
         val candidate = inBand[topIdx]
-        return if (candidate.centerY() in (h * 0.50f).toInt()..(h * 0.69f).toInt()) {
+        return if (candidate.centerY() in (h * 0.50f).toInt()..(h * maxHeartRatio).toInt()) {
             candidate
         } else {
-            inBand.firstOrNull { it.centerY() in (h * 0.50f).toInt()..(h * 0.68f).toInt() }
+            inBand.firstOrNull { it.centerY() in (h * 0.50f).toInt()..(h * (maxHeartRatio - 0.01f)).toInt() }
         }
     }
 

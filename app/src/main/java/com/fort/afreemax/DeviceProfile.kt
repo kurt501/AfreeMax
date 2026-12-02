@@ -135,17 +135,17 @@ data class DeviceProfile(
                 }
             }
 
-            val useFloating = isFloating && winRect != null && winRect.width() >= 180 && winRect.height() >= 240
+            val useFloating = isFloating && winRect != null && winRect.width() >= 140 && winRect.height() >= 180
             val widthPx = if (useFloating) winRect!!.width() else screenW
             val heightPx = if (useFloating) winRect!!.height() else screenH
             val isLandscape = widthPx > heightPx
 
             val floatScale = if (useFloating) {
-                (min(widthPx, heightPx).toFloat() / min(screenW, screenH).coerceAtLeast(1).toFloat()).coerceIn(0.36f, 1.0f)
+                (min(widthPx, heightPx).toFloat() / min(screenW, screenH).coerceAtLeast(1).toFloat()).coerceIn(0.30f, 1.0f)
             } else {
                 1.0f
             }
-            val density = (rawDensity * floatScale).coerceAtLeast(0.85f)
+            val density = (rawDensity * floatScale).coerceAtLeast(0.75f)
             val isGestureNav = !useFloating && navBarPx < (28f * rawDensity)
             val effectiveStatusPx = if (useFloating) 0 else statusBarPx
             val effectiveNavPx = if (useFloating) 0 else navBarPx
