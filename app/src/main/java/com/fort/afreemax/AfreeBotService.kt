@@ -106,6 +106,8 @@ class AfreeBotService : AccessibilityService() {
     private var lastProfileGridFp: IntArray? = null
     private var unknownScreenRetries = 0
     private var lastAiShortTag = "IA"
+    private var lastAuthorVisualFp: IntArray? = null
+    private var profileOpenTapRetried = false
     private var lastScreenshotAtMs = 0L
     private var launchGraceUntilMs = 0L
     private var outsideAfreeCount = 0
@@ -121,7 +123,7 @@ class AfreeBotService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         val dp = DeviceProfile.detect(this)
-        BotTelemetry.log("AfreeMax v1.9.1 Flottant + Short Profil + Paysage · ${dp.summaryLabel()}")
+        BotTelemetry.log("AfreeMax v1.9.2 Profil+Like + Flottant + Short Profil · ${dp.summaryLabel()}")
         showFloatingOverlay()
     }
 
@@ -411,6 +413,8 @@ class AfreeBotService : AccessibilityService() {
         currentVideoFp = null
         lastProfileGridFp = null
         recentAuthorFingerprints.clear()
+        lastAuthorVisualFp = null
+        profileOpenTapRetried = false
         unknownScreenRetries = 0
         lastAiShortTag = "IA"
         outsideAfreeCount = 0
@@ -1145,26 +1149,23 @@ class AfreeBotService : AccessibilityService() {
         val finishShortAndNext = {
             if (!abortIfOutsideAfree(cfg)) {
                 if (cfg.botMode == 1) {
-                    val profileKey = currentHandle ?: extractShortFallbackKey(root, w, h)
                     val authorFp = ai?.shortAuthorFingerprint
-                    val sameAuthorByText = profileKey != null && visitedProfiles.contains(profileKey)
-                    val sameAuthorByVision = authorFp != null && recentAuthorFingerprints.any {
-                        VisionAiEngine.fingerprintSimilarity(authorFp, it) >= 0.86f
-                    }
+                    val sameAuthorByText = currentHandle != null && visitedProfiles.contains(currentHandle)
+                    // Uniquement si aucun @pseudo texte n'est lisible, vérifier si c'est EXACTEMENT le même écran immédiat (anti-scroll raté)
+                    val sameAuthorByVision = currentHandle == null && authorFp != null && lastAuthorVisualFp != null &&
+                        authorFp.indices.count { abs(authorFp[it] - lastAuthorVisualFp!![it]) <= 8 } >= (authorFp.size * 0.96f).toInt()
                     if (sameAuthorByText || sameAuthorByVision) {
-                        BotTelemetry.log("Créateur déjà traité (${profileKey ?: "IA"}) → Short suivant")
+                        BotTelemetry.log("Créateur déjà traité (${currentHandle ?: "doublon immédiat"}) → Short suivant")
                         performScrollNext(w, h, dp) {
                             scheduleNextStep(randomWait(cfg).coerceAtMost(520L))
                         }
                     } else {
-                        if (profileKey != null) {
+                        if (currentHandle != null) {
                             if (visitedProfiles.size > 400) visitedProfiles.clear()
-                            visitedProfiles.add(profileKey)
+                            visitedProfiles.add(currentHandle)
                         }
-                        if (authorFp != null) {
-                            if (recentAuthorFingerprints.size >= 10) recentAuthorFingerprints.removeFirst()
-                            recentAuthorFingerprints.addLast(authorFp)
-                        }
+                        lastAuthorVisualFp = authorFp
+                        profileOpenTapRetried = false
                         BotTelemetry.profilesVisited.incrementAndGet()
                         BotTelemetry.statusText = "Ouverture profil ${currentHandle ?: ""}"
                         updateOverlayUi()
@@ -1178,9 +1179,9 @@ class AfreeBotService : AccessibilityService() {
                         val authorPos = findAuthorHandleCenter(root, w, h)
                             ?: ai?.authorPos
                             ?: Pair(w * cfg.authorXPercent / 100f, h * cfg.authorYPercent / 100f)
-                        performAiTap(authorPos.first, authorPos.second, 12f, 6f) {
+                        performAiTap(authorPos.first, authorPos.second, 8f, 5f) {
                             currentStep = Step.PROFILE_GRID
-                            scheduleNextStep(dp.playerLoadDelayMs + 140L)
+                            scheduleNextStep(dp.playerLoadDelayMs + 160L)
                         }
                     }
                 } else {
@@ -1233,11 +1234,21 @@ class AfreeBotService : AccessibilityService() {
         }
         val isProfile = ai?.screen == AiScreenType.PROFILE_WALL || isProfileWallVisible(root)
         if (!isProfile) {
+            if (!profileOpenTapRetried && (ai?.screen == AiScreenType.SHORTS_FEED || isMainFeedBottomBarVisible(root, h))) {
+                profileOpenTapRetried = true
+                val retryPos = ai?.authorPos ?: Pair(w * cfg.authorXPercent / 100f, h * cfg.authorYPercent / 100f)
+                BotTelemetry.log("Clic profil manqué → 2ème essai sur l'auteur")
+                performAiTap(retryPos.first, retryPos.second, 6f, 4f) {
+                    scheduleNextStep(dp.playerLoadDelayMs + 180L)
+                }
+                return
+            }
             if (profileWaitRetries < 5) {
                 profileWaitRetries++
                 scheduleNextStep(360L)
                 return
             }
+            profileOpenTapRetried = false
             BotTelemetry.log("Profil non détecté → Short suivant")
             currentStep = Step.SHORTS_FEED
             performScrollNext(w, h, dp) {
@@ -1245,6 +1256,7 @@ class AfreeBotService : AccessibilityService() {
             }
             return
         }
+        profileOpenTapRetried = false
         profileWaitRetries = 0
 
         if (isProfileEmpty(root, ai, w, h, dp)) {
@@ -2453,9 +2465,12 @@ class AfreeBotService : AccessibilityService() {
     }
 
     private fun isUiActionWord(low: String): Boolean {
-        return low == "suivre" || low == "follow" || low == "abonnés" || low == "abonnements" ||
+        return low == "suivre" || low == "suivi" || low == "follow" || low == "following" ||
+            low == "abonnés" || low == "abonnements" || low == "abonné" || low == "message" ||
             low == "shorts" || low == "vidéos" || low == "chaînes" || low == "j'aime" ||
-            low == "partager" || low == "signaler" || low == "commentaire" || low == "commentaires" ||
+            low == "like" || low == "partager" || low == "share" || low == "signaler" ||
+            low == "commentaire" || low == "commentaires" || low == "audio" || low == "son" ||
+            low == "original" || low == "voir" || low == "plus" || low == "more" ||
             low.all { it.isDigit() || it == '.' || it == ',' || it == 'k' || it == 'm' }
     }
 
