@@ -175,11 +175,47 @@ object BotTelemetry {
     val skippedAlreadyLiked = AtomicInteger(0)
     val profilesVisited = AtomicInteger(0)
     val blockedDnsCount = AtomicInteger(0)
+    @Volatile var activeStartElapsedMs: Long = 0L
+    @Volatile var lastActiveElapsedMs: Long = 0L
     @Volatile var statusText: String = "Arrêté"
     @Volatile var aiScreenText: String = "IA Vision : En veille"
 
     private val lock = Any()
     private val logLines = ArrayDeque<String>(60)
+
+    fun markStarted() {
+        lastActiveElapsedMs = 0L
+        activeStartElapsedMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun markStopped() {
+        val startedAt = activeStartElapsedMs
+        if (startedAt > 0L) {
+            lastActiveElapsedMs = (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+            activeStartElapsedMs = 0L
+        }
+    }
+
+    fun currentActiveMs(): Long {
+        val startedAt = activeStartElapsedMs
+        return if (botRunning && startedAt > 0L) {
+            (android.os.SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+        } else {
+            lastActiveElapsedMs
+        }
+    }
+
+    fun formatActiveDuration(): String {
+        val totalSec = currentActiveMs() / 1000L
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0L) {
+            String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(java.util.Locale.US, "%02d:%02d", m, s)
+        }
+    }
 
     fun log(msg: String) {
         synchronized(lock) {

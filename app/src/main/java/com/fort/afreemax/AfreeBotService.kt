@@ -39,6 +39,13 @@ class AfreeBotService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val overlayTimerTick = object : Runnable {
+        override fun run() {
+            if (!BotTelemetry.botRunning) return
+            updateOverlayUi()
+            handler.postDelayed(this, 1000L)
+        }
+    }
     private var overlayView: LinearLayout? = null
     private var overlayLabel: TextView? = null
     private var overlayBtn: Button? = null
@@ -52,6 +59,7 @@ class AfreeBotService : AccessibilityService() {
     private var profileGridScrolls = 0
     private var profileWaitRetries = 0
     private var profilePlayerWaitRetries = 0
+    private var profileFirstTileTappedAtMs = 0L
     private var videoWaitRetries = 0
     private var videoFeedWaitRetries = 0
     private var shortsWaitRetries = 0
@@ -155,12 +163,16 @@ class AfreeBotService : AccessibilityService() {
         }
         lastLicenseCheckMs = android.os.SystemClock.elapsedRealtime()
         BotTelemetry.botRunning = true
+        BotTelemetry.markStarted()
+        handler.removeCallbacks(overlayTimerTick)
+        handler.postDelayed(overlayTimerTick, 1000L)
         profileTileIdx = 0
         profileVideosDone = 0
         profileConsecutiveLiked = 0
         profileGridScrolls = 0
         profileWaitRetries = 0
         profilePlayerWaitRetries = 0
+        profileFirstTileTappedAtMs = 0L
         videoWaitRetries = 0
         videoFeedWaitRetries = 0
         shortsWaitRetries = 0
@@ -242,6 +254,7 @@ class AfreeBotService : AccessibilityService() {
     fun stopTask(reason: String = "Arrêt manuel") {
         if (!BotTelemetry.botRunning && BotTelemetry.statusText == reason) return
         BotTelemetry.botRunning = false
+        BotTelemetry.markStopped()
         BotTelemetry.statusText = reason
         BotTelemetry.aiScreenText = "IA Vision : En veille"
         stepScheduled = false
@@ -588,8 +601,10 @@ class AfreeBotService : AccessibilityService() {
         labelPrefix: String,
         verifyWait: Long,
         attempt: Int,
+        stabilityCheckPending: Boolean = false,
         onDone: (likedNow: Boolean) -> Unit
     ) {
+        val maxVerifyAttempts = 5
         if (abortIfOutsideAfree(cfg)) return
         val curRoot = rootInActiveWindow
         val quickPopupOk = findDialogOkByAccessibility(curRoot, dp.widthPx, dp.heightPx, dp)
@@ -604,6 +619,14 @@ class AfreeBotService : AccessibilityService() {
             return
         }
         if (isLikeNodeAlreadySelected(curRoot, likeX.toInt(), likeY.toInt(), nearTolPx)) {
+            if (!stabilityCheckPending) {
+                BotTelemetry.statusText = "$labelPrefix : vérif maintien..."
+                updateOverlayUi()
+                handler.postDelayed({
+                    confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, true, onDone)
+                }, verifyWait)
+                return
+            }
             val likes = BotTelemetry.likesCount.incrementAndGet()
             BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
             updateOverlayUi()
@@ -626,7 +649,7 @@ class AfreeBotService : AccessibilityService() {
                     return@captureAiAnalysis
                 }
                 if (freshAi != null && (freshAi.screen == AiScreenType.PROFILE_WALL || isProfileWallVisible(freshRoot))) {
-                    BotTelemetry.log("$labelPrefix : profil ouvert → annulation 2e appui")
+                    BotTelemetry.log("$labelPrefix : profil ouvert → annulation essai suivant")
                     onDone(false)
                     return@captureAiAnalysis
                 }
@@ -634,22 +657,32 @@ class AfreeBotService : AccessibilityService() {
                 val aiOrange = if (expectVideoPlayer) (freshAi?.videoHeartOrange == true) else (freshAi?.shortHeartOrange == true)
                 val targetPos = aiHeart ?: Pair(likeX, likeY)
                 if (aiOrange) {
-                    val likes = BotTelemetry.likesCount.incrementAndGet()
-                    BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
-                    updateOverlayUi()
-                    onDone(true)
-                } else if (attempt == 1) {
-                    BotTelemetry.log("$labelPrefix : IA ne voit pas encore le orange → 2e appui")
-                    BotTelemetry.statusText = "$labelPrefix : 2e appui IA..."
+                    if (!stabilityCheckPending) {
+                        BotTelemetry.statusText = "$labelPrefix : confirmation maintien..."
+                        updateOverlayUi()
+                        handler.postDelayed({
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetPos.first, targetPos.second, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, true, onDone)
+                        }, verifyWait)
+                    } else {
+                        val likes = BotTelemetry.likesCount.incrementAndGet()
+                        BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
+                        updateOverlayUi()
+                        onDone(true)
+                    }
+                } else if (attempt < maxVerifyAttempts) {
+                    val nextAttempt = attempt + 1
+                    val reason = if (stabilityCheckPending) "délike auto détecté" else "IA ne voit pas encore le orange"
+                    BotTelemetry.log("$labelPrefix : $reason → essai $nextAttempt/$maxVerifyAttempts")
+                    BotTelemetry.statusText = "$labelPrefix : essai $nextAttempt/$maxVerifyAttempts..."
                     updateOverlayUi()
                     performAiTap(targetPos.first, targetPos.second, 5f, 5f) {
                         handler.postDelayed({
-                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetPos.first, targetPos.second, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, 2, onDone)
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetPos.first, targetPos.second, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, onDone)
                         }, verifyWait)
                     }
                 } else {
-                    BotTelemetry.log("$labelPrefix : non confirmé après 2 appuis")
-                    BotTelemetry.statusText = "$labelPrefix : non confirmé"
+                    BotTelemetry.log("$labelPrefix : non confirmé après $maxVerifyAttempts essais")
+                    BotTelemetry.statusText = "$labelPrefix : échec ($maxVerifyAttempts essais)"
                     updateOverlayUi()
                     onDone(false)
                 }
@@ -663,22 +696,32 @@ class AfreeBotService : AccessibilityService() {
                     return@checkHeartOrWhiteHeader
                 }
                 if (isOrange) {
-                    val likes = BotTelemetry.likesCount.incrementAndGet()
-                    BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
-                    updateOverlayUi()
-                    onDone(true)
-                } else if (attempt == 1) {
-                    BotTelemetry.log("$labelPrefix : cœur non validé → 2e appui")
-                    BotTelemetry.statusText = "$labelPrefix : 2e appui..."
+                    if (!stabilityCheckPending) {
+                        BotTelemetry.statusText = "$labelPrefix : confirmation maintien..."
+                        updateOverlayUi()
+                        handler.postDelayed({
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, true, onDone)
+                        }, verifyWait)
+                    } else {
+                        val likes = BotTelemetry.likesCount.incrementAndGet()
+                        BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
+                        updateOverlayUi()
+                        onDone(true)
+                    }
+                } else if (attempt < maxVerifyAttempts) {
+                    val nextAttempt = attempt + 1
+                    val reason = if (stabilityCheckPending) "délike auto détecté" else "cœur non validé"
+                    BotTelemetry.log("$labelPrefix : $reason → essai $nextAttempt/$maxVerifyAttempts")
+                    BotTelemetry.statusText = "$labelPrefix : essai $nextAttempt/$maxVerifyAttempts..."
                     updateOverlayUi()
                     performAiTap(likeX, likeY, 5f, 5f) {
                         handler.postDelayed({
-                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, 2, onDone)
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, onDone)
                         }, verifyWait)
                     }
                 } else {
-                    BotTelemetry.log("$labelPrefix : non confirmé après 2 appuis")
-                    BotTelemetry.statusText = "$labelPrefix : non confirmé"
+                    BotTelemetry.log("$labelPrefix : non confirmé après $maxVerifyAttempts essais")
+                    BotTelemetry.statusText = "$labelPrefix : échec ($maxVerifyAttempts essais)"
                     updateOverlayUi()
                     onDone(false)
                 }
@@ -706,13 +749,13 @@ class AfreeBotService : AccessibilityService() {
         onAlreadyLiked: () -> Unit,
         onDone: (likedNow: Boolean) -> Unit
     ) {
-        val verifyWait = cfg.postLikeDelayMs.coerceIn(220L, 1200L)
+        val verifyWait = 300L
 
         val doFirstTap = {
             if (!abortIfOutsideAfree(cfg)) {
                 performAiTap(likeX, likeY, 6f, 6f) {
                     handler.postDelayed({
-                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, 1, onDone)
+                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, 1, false, onDone)
                     }, verifyWait)
                 }
             }
@@ -1038,6 +1081,9 @@ class AfreeBotService : AccessibilityService() {
         val slot = profileTileIdx % 6
         val pos = findProfileTilePos(root, ai, cfg, slot, w, h, dp)
         profilePlayerWaitRetries = 0
+        if (profileTileIdx == 0) {
+            profileFirstTileTappedAtMs = android.os.SystemClock.elapsedRealtime()
+        }
 
         BotTelemetry.statusText = "IA → Vidéo profil #${profileTileIdx + 1}"
         updateOverlayUi()
@@ -1055,8 +1101,27 @@ class AfreeBotService : AccessibilityService() {
         h: Int,
         dp: DeviceProfile
     ) {
+        val isFirstProfileClick = profileTileIdx == 0
+        val firstClickElapsedMs = if (isFirstProfileClick && profileFirstTileTappedAtMs > 0L) {
+            android.os.SystemClock.elapsedRealtime() - profileFirstTileTappedAtMs
+        } else {
+            0L
+        }
+
         val stillOnProfile = ai?.screen == AiScreenType.PROFILE_WALL || isProfileWallVisible(root)
         if (stillOnProfile) {
+            if (isFirstProfileClick) {
+                if (firstClickElapsedMs < 1000L && profilePlayerWaitRetries < 3) {
+                    profilePlayerWaitRetries++
+                    BotTelemetry.statusText = "Attente 1er Short profil..."
+                    updateOverlayUi()
+                    scheduleNextStep(330L)
+                    return
+                }
+                BotTelemetry.log("Aucun Short au 1er clic (1 s) → retour direct aux Shorts")
+                exitProfileToShorts(cfg, w, h, dp)
+                return
+            }
             if (profilePlayerWaitRetries < 2) {
                 profilePlayerWaitRetries++
                 scheduleNextStep(360L)
@@ -1070,7 +1135,26 @@ class AfreeBotService : AccessibilityService() {
         // Laisser l'IA verrouiller exactement le cœur du Short profil (position différente sans barre du bas)
         val accHeartPos = findShortHeartByAccessibility(root, w, h, dp)
         val validatedHeartPos = accHeartPos ?: ai?.shortHeartPos
+
+        if (isFirstProfileClick && (ai?.screen == AiScreenType.VIDEO_PLAYER || isVideoPlayerVisible(root, h)) && validatedHeartPos == null) {
+            BotTelemetry.log("1er clic profil : lecteur vidéo non-Short → retour direct aux Shorts")
+            exitProfileToShorts(cfg, w, h, dp)
+            return
+        }
+
         if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && validatedHeartPos == null) {
+            if (isFirstProfileClick) {
+                if (firstClickElapsedMs < 1000L && profilePlayerWaitRetries < 3) {
+                    profilePlayerWaitRetries++
+                    BotTelemetry.statusText = "Attente 1er Short profil..."
+                    updateOverlayUi()
+                    scheduleNextStep(330L)
+                    return
+                }
+                BotTelemetry.log("Aucun Short détecté au 1er clic (1 s) → retour direct aux Shorts")
+                exitProfileToShorts(cfg, w, h, dp)
+                return
+            }
             if (profilePlayerWaitRetries < 3) {
                 profilePlayerWaitRetries++
                 BotTelemetry.statusText = "IA repère cœur profil..."
@@ -2207,7 +2291,7 @@ class AfreeBotService : AccessibilityService() {
             }
 
             val label = TextView(this).apply {
-                text = "0❤️ 0⏭"
+                text = "00:00 · 0❤️ 0⏭"
                 setTextColor(0xFFF4F4F5.toInt())
                 textSize = 11f
                 setPadding(0, 0, 12, 0)
@@ -2264,8 +2348,9 @@ class AfreeBotService : AccessibilityService() {
         handler.post {
             val vpnTag = if (BotTelemetry.vpnRunning) "VPN" else "NO-VPN"
             val aiTag = if (BotTelemetry.botRunning) " [$lastAiShortTag]" else ""
+            val activeTimeStr = BotTelemetry.formatActiveDuration()
             overlayLabel?.text =
-                "${BotTelemetry.likesCount.get()}❤️ ${BotTelemetry.skippedAlreadyLiked.get()}⏭ $vpnTag$aiTag"
+                "$activeTimeStr · ${BotTelemetry.likesCount.get()}❤️ ${BotTelemetry.skippedAlreadyLiked.get()}⏭ $vpnTag$aiTag"
             overlayBtn?.text = if (BotTelemetry.botRunning) "STOP" else "GO"
             overlayBtn?.setBackgroundColor(
                 if (BotTelemetry.botRunning) 0xFFEF4444.toInt() else 0xFF10B981.toInt()

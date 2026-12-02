@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvSkippedCount: TextView
     private lateinit var tvVideosCount: TextView
     private lateinit var tvBlockedCount: TextView
+    private lateinit var tvActiveTime: TextView
     private lateinit var tvLogs: TextView
     private lateinit var btnToggleVpn: Button
     private lateinit var btnStartBot: Button
@@ -159,6 +160,7 @@ class MainActivity : AppCompatActivity() {
         tvSkippedCount = findViewById(R.id.tvSkippedCount)
         tvVideosCount = findViewById(R.id.tvVideosCount)
         tvBlockedCount = findViewById(R.id.tvBlockedCount)
+        tvActiveTime = findViewById(R.id.tvActiveTime)
         tvLogs = findViewById(R.id.tvLogs)
         btnToggleVpn = findViewById(R.id.btnToggleVpn)
         btnStartBot = findViewById(R.id.btnStartBot)
@@ -707,6 +709,7 @@ class MainActivity : AppCompatActivity() {
         tvSkippedCount.text = BotTelemetry.skippedAlreadyLiked.get().toString()
         tvVideosCount.text = BotTelemetry.profilesVisited.get().toString()
         tvBlockedCount.text = BotTelemetry.blockedDnsCount.get().toString()
+        tvActiveTime.text = BotTelemetry.formatActiveDuration()
         tvLogs.text = BotTelemetry.readLogs()
     }
 }

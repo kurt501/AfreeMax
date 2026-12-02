@@ -472,16 +472,17 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
                     android:orientation="horizontal"
-                    android:weightSum="4">
+                    android:weightSum="5">
 
                     <LinearLayout
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="4dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginEnd="2dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_stat_tile"
                         android:gravity="center"
                         android:orientation="vertical"
+                        android:paddingHorizontal="2dp"
                         android:paddingVertical="10dp">
 
                         <TextView
@@ -489,27 +490,30 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="monospace"
+                            android:maxLines="1"
                             android:text="0"
                             android:textColor="#F59E0B"
-                            android:textSize="20sp"
+                            android:textSize="17sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:gravity="center"
                             android:text="Likés"
                             android:textColor="#94A3B8"
-                            android:textSize="11sp" />
+                            android:textSize="10sp" />
                     </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="3dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginHorizontal="2dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_stat_tile"
                         android:gravity="center"
                         android:orientation="vertical"
+                        android:paddingHorizontal="2dp"
                         android:paddingVertical="10dp">
 
                         <TextView
@@ -517,27 +521,30 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="monospace"
+                            android:maxLines="1"
                             android:text="0"
                             android:textColor="#38BDF8"
-                            android:textSize="20sp"
+                            android:textSize="17sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:gravity="center"
                             android:text="Déjà likés"
                             android:textColor="#94A3B8"
-                            android:textSize="11sp" />
+                            android:textSize="9.5sp" />
                     </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="3dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginHorizontal="2dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_stat_tile"
                         android:gravity="center"
                         android:orientation="vertical"
+                        android:paddingHorizontal="2dp"
                         android:paddingVertical="10dp">
 
                         <TextView
@@ -545,27 +552,30 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="monospace"
+                            android:maxLines="1"
                             android:text="0"
                             android:textColor="#E2E8F0"
-                            android:textSize="20sp"
+                            android:textSize="17sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:gravity="center"
                             android:text="Profils"
                             android:textColor="#94A3B8"
-                            android:textSize="11sp" />
+                            android:textSize="10sp" />
                     </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginHorizontal="2dp"
                         android:layout_weight="1"
                         android:background="@drawable/bg_stat_tile"
                         android:gravity="center"
                         android:orientation="vertical"
+                        android:paddingHorizontal="2dp"
                         android:paddingVertical="10dp">
 
                         <TextView
@@ -573,15 +583,48 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:fontFamily="monospace"
+                            android:maxLines="1"
                             android:text="0"
                             android:textColor="#34D399"
-                            android:textSize="20sp"
+                            android:textSize="17sp"
                             android:textStyle="bold" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:gravity="center"
                             android:text="Médias coupés"
+                            android:textColor="#94A3B8"
+                            android:textSize="9sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_marginStart="2dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_stat_tile"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="2dp"
+                        android:paddingVertical="10dp">
+
+                        <TextView
+                            android:id="@+id/tvActiveTime"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="monospace"
+                            android:maxLines="1"
+                            android:text="00:00"
+                            android:textColor="#A78BFA"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:text="Actif"
                             android:textColor="#94A3B8"
                             android:textSize="10sp" />
                     </LinearLayout>
