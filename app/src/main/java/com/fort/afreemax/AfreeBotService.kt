@@ -618,7 +618,7 @@ class AfreeBotService : AccessibilityService() {
             handler.postDelayed({ onDone(false) }, 460L)
             return
         }
-        if (isLikeNodeAlreadySelected(curRoot, likeX.toInt(), likeY.toInt(), nearTolPx)) {
+        if ((!cfg.enableVisionAi || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) && isLikeNodeAlreadySelected(curRoot, likeX.toInt(), likeY.toInt(), nearTolPx)) {
             if (!stabilityCheckPending) {
                 BotTelemetry.statusText = "$labelPrefix : vérif maintien..."
                 updateOverlayUi()
@@ -749,7 +749,7 @@ class AfreeBotService : AccessibilityService() {
         onAlreadyLiked: () -> Unit,
         onDone: (likedNow: Boolean) -> Unit
     ) {
-        val verifyWait = 300L
+        val verifyWait = cfg.postLikeDelayMs.coerceIn(250L, 1500L)
 
         val doFirstTap = {
             if (!abortIfOutsideAfree(cfg)) {

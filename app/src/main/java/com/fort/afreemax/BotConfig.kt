@@ -13,7 +13,7 @@ data class BotConfig(
     val enableVisionAi: Boolean = true,
     val minWaitMs: Long = 180L,
     val maxWaitMs: Long = 360L,
-    val postLikeDelayMs: Long = 280L,
+    val postLikeDelayMs: Long = 500L,
     val likeXPercent: Int = 94,
     val likeYPercent: Int = 64,
     val videoLikeXPercent: Int = 35,
@@ -40,13 +40,13 @@ data class BotConfig(
 
     companion object {
         private const val PREFS = "afreemax_prefs"
-        private const val CONFIG_VERSION = 7
+        private const val CONFIG_VERSION = 8
 
         fun load(ctx: Context): BotConfig {
             val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val savedVersion = p.getInt("configVersion", 1)
             val dp = DeviceProfile.detect(ctx)
-            if (savedVersion < CONFIG_VERSION) {
+            if (savedVersion < 7) {
                 // Auto-calibration v1.6 : IA Vision 100% autonome activée
                 p.edit()
                     .putInt("configVersion", CONFIG_VERSION)
@@ -70,6 +70,8 @@ data class BotConfig(
                     .putInt("profileRow2YPercent", dp.profileRow2Y)
                     .apply()
                 BotTelemetry.log("IA Vision + Auto-calibration : ${dp.summaryLabel()}")
+            } else if (savedVersion < CONFIG_VERSION) {
+                p.edit().putInt("configVersion", CONFIG_VERSION).putLong("postLikeDelayMs", 500L).apply()
             }
             val minW = p.getLong("minWaitMs", dp.minWaitMs).coerceIn(100L, 2600L)
             val maxW = p.getLong("maxWaitMs", dp.maxWaitMs).coerceIn(minW.coerceAtLeast(150L), 2700L)
