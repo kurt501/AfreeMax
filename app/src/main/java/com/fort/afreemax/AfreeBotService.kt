@@ -123,7 +123,7 @@ class AfreeBotService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         val dp = DeviceProfile.detect(this)
-        BotTelemetry.log("AfreeMax v1.9.3 Turbo (≤1.5s) + Anti-coupure · ${dp.summaryLabel()}")
+        BotTelemetry.log("AfreeMax v1.9.4 Turbo + Admin + Anti-403 · ${dp.summaryLabel()}")
         showFloatingOverlay()
     }
 
@@ -608,11 +608,20 @@ class AfreeBotService : AccessibilityService() {
 
     private fun runSingleStep() {
         if (!BotTelemetry.botRunning) return
-        val cfg = BotConfig.load(this)
+        val rawCfg = BotConfig.load(this)
 
         if (!FirebaseLicenseClient.isAccessAllowedLocally(this)) {
             stopTask("Abonnement expiré ou accès non autorisé")
             return
+        }
+        val activeSnap = FirebaseLicenseClient.currentSnapshot(this)
+        val cfg = if (!activeSnap.isModeAllowed(rawCfg.botMode)) {
+            val forcedMode = if (activeSnap.accessTier == "videos_only") 2 else 0
+            val updated = rawCfg.copy(botMode = forcedMode)
+            BotConfig.save(this, updated)
+            updated
+        } else {
+            rawCfg
         }
         val elapsedNow = android.os.SystemClock.elapsedRealtime()
         if (elapsedNow - lastLicenseCheckMs >= 60_000L) {

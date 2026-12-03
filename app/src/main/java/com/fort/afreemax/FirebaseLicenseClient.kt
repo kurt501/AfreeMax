@@ -35,6 +35,7 @@ data class LicenseSnapshot(
     val facebookUrl: String,
     val status: String,
     val validityPreset: String,
+    val accessTier: String,
     val expiresAtMs: Long,
     val isAdmin: Boolean,
     val deviceId: String,
@@ -44,10 +45,28 @@ data class LicenseSnapshot(
 ) {
     fun isBotAllowed(): Boolean = gate == LicenseGateState.APPROVED_ACTIVE
 
+    fun isModeAllowed(mode: Int): Boolean {
+        if (isAdmin) return true
+        return when (accessTier) {
+            "shorts_only" -> mode == 0
+            "shorts_profile" -> mode == 0 || mode == 1
+            "videos_only" -> mode == 2
+            else -> true
+        }
+    }
+
+    fun accessTierLabel(): String = when (accessTier) {
+        "shorts_profile" -> "Shorts + Profil"
+        "shorts_only" -> "Shorts seul"
+        "videos_only" -> "Vidéos seul"
+        else -> "Accès complet"
+    }
+
     fun remainingLabel(): String {
         if (isAdmin) return "Admin Multi-Appareils (Illimité)"
         if (gate != LicenseGateState.APPROVED_ACTIVE) return message
-        if (validityPreset == "unlimited" || expiresAtMs <= 0L) return "Accès Illimité ✓"
+        val tierTag = accessTierLabel()
+        if (validityPreset == "unlimited" || expiresAtMs <= 0L) return "$tierTag · Illimité ✓"
         val now = if (trustedNowMs > 0L) trustedNowMs else return "Synchronisation..."
         val diff = (expiresAtMs - now).coerceAtLeast(0L)
         val totalSec = diff / 1000L
@@ -56,13 +75,27 @@ data class LicenseSnapshot(
         val min = (totalSec % 3600L) / 60L
         val sec = totalSec % 60L
         return when {
-            d > 0 -> "Actif · reste ${d}j ${hr}h ${min}m"
-            hr > 0 -> "Actif · reste ${hr}h ${min}m"
-            min > 0 -> "Actif · reste ${min}m ${sec}s"
-            else -> "Actif · reste ${sec}s"
+            d > 0 -> "$tierTag · reste ${d}j ${hr}h ${min}m"
+            hr > 0 -> "$tierTag · reste ${hr}h ${min}m"
+            min > 0 -> "$tierTag · reste ${min}m ${sec}s"
+            else -> "$tierTag · reste ${sec}s"
         }
     }
 }
+
+data class AdminUserEntry(
+    val uid: String,
+    val email: String,
+    val facebookUrl: String,
+    val deviceId: String,
+    val deviceModel: String,
+    val role: String,
+    val status: String,
+    val validityPreset: String,
+    val accessTier: String,
+    val expiresAtMs: Long,
+    val adminNote: String
+)
 
 object FirebaseLicenseClient {
     private const val PREFS = "afreemax_license_prefs"
@@ -72,7 +105,7 @@ object FirebaseLicenseClient {
     private const val FIRESTORE_DB_ID = "ai-studio-instaflowautomat-e8fdd44b-b766-423f-a8e6-0d4cc7b26b6c"
 
     private val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
-    private val FB_REGEX = Regex("^https?://([a-zA-Z0-9-]+\\.)?(facebook\\.com|fb\\.com)/.+$", RegexOption.IGNORE_CASE)
+    private val FB_REGEX = Regex("^https?://([a-zA-Z0-9-]+\\.)?(facebook\\.com|fb\\.com)/.+$")
 
     fun getDeviceId(ctx: Context): String {
         val raw = try {
@@ -113,6 +146,7 @@ object FirebaseLicenseClient {
         val fb = p.getString("facebookUrl", "") ?: ""
         val status = p.getString("status", "") ?: ""
         val preset = p.getString("validityPreset", "none") ?: "none"
+        val tier = (p.getString("accessTier", "full") ?: "full").ifBlank { "full" }
         val expiresAtMs = p.getLong("expiresAtMs", 0L)
         val isAdmin = p.getBoolean("isAdmin", false)
         val verified = p.getBoolean("emailVerified", false)
@@ -124,42 +158,55 @@ object FirebaseLicenseClient {
         val now = trustedNowMs(ctx)
 
         if (uid.isEmpty()) {
-            return LicenseSnapshot(LicenseGateState.LOGGED_OUT, "", "", "", "none", 0L, false, myDev, "", "Non connecté", now)
+            return LicenseSnapshot(LicenseGateState.LOGGED_OUT, "", "", "", "none", "full", 0L, false, myDev, "", "Non connecté", now)
         }
         if (!verified) {
-            return LicenseSnapshot(LicenseGateState.EMAIL_NOT_VERIFIED, email, fb, status, preset, expiresAtMs, isAdmin, myDev, adminNote, "Vérifiez votre e-mail puis appuyez sur Actualiser", now)
+            return LicenseSnapshot(LicenseGateState.EMAIL_NOT_VERIFIED, email, fb, status, preset, tier, expiresAtMs, isAdmin, myDev, adminNote, "Vérifiez votre e-mail puis appuyez sur Actualiser", now)
         }
         if (isAdmin && email.equals(ADMIN_EMAIL, ignoreCase = true)) {
-            return LicenseSnapshot(LicenseGateState.APPROVED_ACTIVE, email, fb, "approved", "unlimited", 0L, true, "multi_device", adminNote, "Admin Multi-Appareils", now)
+            return LicenseSnapshot(LicenseGateState.APPROVED_ACTIVE, email, fb, "approved", "unlimited", "full", 0L, true, "multi_device", adminNote, "Admin Multi-Appareils", now)
         }
         if (gateStr == LicenseGateState.DEVICE_USED_BY_OTHER.name || gateStr == LicenseGateState.WRONG_DEVICE.name || gateStr == LicenseGateState.NEEDS_FACEBOOK_LINK.name) {
-            return LicenseSnapshot(LicenseGateState.valueOf(gateStr), email, fb, status, preset, expiresAtMs, false, myDev, adminNote, savedMsg, now)
+            return LicenseSnapshot(LicenseGateState.valueOf(gateStr), email, fb, status, preset, tier, expiresAtMs, false, myDev, adminNote, savedMsg, now)
         }
         if (boundDevice.isNotEmpty() && boundDevice != "unbound" && boundDevice != myDev) {
-            return LicenseSnapshot(LicenseGateState.WRONG_DEVICE, email, fb, status, preset, expiresAtMs, false, myDev, adminNote, "Compte déjà lié à un autre téléphone", now)
+            return LicenseSnapshot(LicenseGateState.WRONG_DEVICE, email, fb, status, preset, tier, expiresAtMs, false, myDev, adminNote, "Compte déjà lié à un autre téléphone", now)
         }
         return when (status) {
             "approved" -> {
                 if (preset != "unlimited") {
                     if (now <= 0L || expiresAtMs <= 0L || now >= expiresAtMs) {
-                        LicenseSnapshot(LicenseGateState.EXPIRED, email, fb, "approved", preset, expiresAtMs, false, myDev, adminNote, "Abonnement expiré", now)
+                        LicenseSnapshot(LicenseGateState.EXPIRED, email, fb, "approved", preset, tier, expiresAtMs, false, myDev, adminNote, "Abonnement expiré", now)
                     } else {
-                        LicenseSnapshot(LicenseGateState.APPROVED_ACTIVE, email, fb, "approved", preset, expiresAtMs, false, myDev, adminNote, "Accès actif", now)
+                        LicenseSnapshot(LicenseGateState.APPROVED_ACTIVE, email, fb, "approved", preset, tier, expiresAtMs, false, myDev, adminNote, "Accès actif", now)
                     }
                 } else {
-                    LicenseSnapshot(LicenseGateState.APPROVED_ACTIVE, email, fb, "approved", "unlimited", 0L, false, myDev, adminNote, "Accès illimité", now)
+                    LicenseSnapshot(LicenseGateState.APPROVED_ACTIVE, email, fb, "approved", "unlimited", tier, 0L, false, myDev, adminNote, "Accès illimité", now)
                 }
             }
-            "rejected", "revoked" -> LicenseSnapshot(LicenseGateState.REJECTED_OR_REVOKED, email, fb, status, preset, expiresAtMs, false, myDev, adminNote, "Accès refusé ou coupé par l'administrateur", now)
-            else -> LicenseSnapshot(LicenseGateState.PENDING_APPROVAL, email, fb, "pending", "none", 0L, false, myDev, adminNote, "En attente d'approbation Admin", now)
+            "rejected", "revoked" -> LicenseSnapshot(LicenseGateState.REJECTED_OR_REVOKED, email, fb, status, preset, tier, expiresAtMs, false, myDev, adminNote, "Accès refusé ou coupé par l'administrateur", now)
+            else -> {
+                val pendingMsg = if (preset != "none") {
+                    "Accès pré-configuré (${tierLabel(tier)} · $preset) · En attente de validation finale"
+                } else {
+                    "En attente d'approbation Admin"
+                }
+                LicenseSnapshot(LicenseGateState.PENDING_APPROVAL, email, fb, "pending", preset, tier, expiresAtMs, false, myDev, adminNote, pendingMsg, now)
+            }
         }
+    }
+
+    private fun tierLabel(tier: String): String = when (tier) {
+        "shorts_profile" -> "Shorts + Profil"
+        "shorts_only" -> "Shorts seul"
+        "videos_only" -> "Vidéos seul"
+        else -> "Accès complet"
     }
 
     fun isAccessAllowedLocally(ctx: Context): Boolean {
         val snap = currentSnapshot(ctx)
         if (!snap.isBotAllowed()) return false
         if (snap.isAdmin) return true
-        // Tolérer jusqu'à 15 min de coupure réseau passagère tout en bloquant la triche hors ligne prolongée
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lastSync = p.getLong("serverElapsedAnchorMs", 0L)
         return lastSync > 0L && (SystemClock.elapsedRealtime() - lastSync) <= 900_000L
@@ -168,8 +215,20 @@ object FirebaseLicenseClient {
     fun normalizeFacebook(raw: String): String? {
         val t = raw.trim()
         if (t.isEmpty()) return null
-        val full = if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "https://$t"
-        return if (full.length in 12..240 && FB_REGEX.matches(full)) full else null
+        val withProto = if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "https://$t"
+        return try {
+            val u = URL(withProto)
+            val proto = u.protocol.lowercase()
+            if (proto != "http" && proto != "https") return null
+            val host = u.host.lowercase()
+            val isFb = host == "facebook.com" || host.endsWith(".facebook.com") || host == "fb.com" || host.endsWith(".fb.com")
+            if (!isFb) return null
+            val filePart = (u.file ?: "").ifEmpty { "/" }
+            val rebuilt = "$proto://$host$filePart".take(240)
+            if (rebuilt.length in 12..240 && FB_REGEX.matches(rebuilt)) rebuilt else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun logout(ctx: Context) {
@@ -201,9 +260,12 @@ object FirebaseLicenseClient {
             .putString("email", email)
             .putString("idToken", idToken)
             .putString("refreshToken", refreshToken)
+            .putBoolean("emailVerified", false)
+            .putString("gateState", "")
+            .putString("gateMessage", "")
             .putLong("tokenFetchedAtMs", SystemClock.elapsedRealtime())
             .apply()
-        return refreshLicense(ctx)
+        return refreshLicense(ctx, forceTokenRefresh = false)
     }
 
     fun register(ctx: Context, emailInput: String, fbInput: String, password: String): LicenseSnapshot {
@@ -290,22 +352,28 @@ object FirebaseLicenseClient {
         val uid = p.getString("uid", "") ?: ""
         if (uid.isEmpty()) return currentSnapshot(ctx)
 
-        val idToken = ensureFreshIdToken(ctx, forceRefresh = forceTokenRefresh)
+        var idToken = ensureFreshIdToken(ctx, forceRefresh = forceTokenRefresh)
             ?: return errSnapshot(ctx, "Réseau momentanément indisponible")
 
-        // Vérifier emailVerified via accounts:lookup
+        val prevVerified = p.getBoolean("emailVerified", false)
+        var verifiedNow = prevVerified
         val lookupBody = JSONObject().apply { put("idToken", idToken) }
         val lookupRes = postJson(ctx, "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=$FIREBASE_API_KEY", lookupBody, null)
         if (lookupRes != null && lookupRes.optInt("_httpCode", 500) in 200..299) {
             val users = lookupRes.optJSONArray("users")
             if (users != null && users.length() > 0) {
                 val u0 = users.getJSONObject(0)
-                val verified = u0.optBoolean("emailVerified", false)
+                verifiedNow = u0.optBoolean("emailVerified", false)
                 val email = u0.optString("email", p.getString("email", "") ?: "")
-                p.edit().putBoolean("emailVerified", verified).putString("email", email).apply()
-                if (!verified) {
+                p.edit().putBoolean("emailVerified", verifiedNow).putString("email", email).apply()
+                if (!verifiedNow) {
                     p.edit().putString("gateState", LicenseGateState.EMAIL_NOT_VERIFIED.name).apply()
                     return currentSnapshot(ctx)
+                }
+                // CRITIQUE : si l'utilisateur vient tout juste de confirmer son e-mail,
+                // l'ancien idToken JWT contient encore email_verified=false (sinon Firestore renvoie 403).
+                if (!prevVerified && !forceTokenRefresh) {
+                    idToken = ensureFreshIdToken(ctx, forceRefresh = true) ?: idToken
                 }
             }
         }
@@ -317,7 +385,7 @@ object FirebaseLicenseClient {
             ?: return errSnapshot(ctx, "Coupure passagère : serveur inaccessible")
 
         val code = getRes.optInt("_httpCode", 500)
-        if (code == 401 && !forceTokenRefresh) {
+        if ((code == 401 || code == 403) && !forceTokenRefresh) {
             return refreshLicense(ctx, forceTokenRefresh = true)
         }
         if (code >= 500 || code == 429) {
@@ -325,7 +393,8 @@ object FirebaseLicenseClient {
         }
         if (code == 404) {
             if (isAdminEmail) {
-                createAdminDoc(ctx, idToken, uid, email)
+                val ok = createAdminDoc(ctx, idToken, uid, email)
+                if (!ok.first) return errSnapshot(ctx, ok.second)
                 return refreshAfterAdminCreate(ctx, userDocUrl, idToken)
             }
             val draftFb = p.getString("facebookDraft", "") ?: ""
@@ -336,12 +405,15 @@ object FirebaseLicenseClient {
                     .apply()
                 return currentSnapshot(ctx)
             }
-            val boundOk = commitCreateUserWithDeviceLock(ctx, idToken, uid, email, cleanFb)
-            if (!boundOk) {
-                p.edit().putString("gateState", LicenseGateState.DEVICE_USED_BY_OTHER.name)
-                    .putString("gateMessage", "Ce téléphone est déjà lié à un autre compte (1 compte par appareil).")
-                    .apply()
-                return currentSnapshot(ctx)
+            val boundRes = commitCreateUserWithDeviceLock(ctx, idToken, uid, email, cleanFb)
+            if (!boundRes.first) {
+                if (boundRes.second == "DEVICE_LOCKED") {
+                    p.edit().putString("gateState", LicenseGateState.DEVICE_USED_BY_OTHER.name)
+                        .putString("gateMessage", "Ce téléphone est déjà lié à un autre compte (1 compte par appareil).")
+                        .apply()
+                    return currentSnapshot(ctx)
+                }
+                return errSnapshot(ctx, boundRes.second)
             }
             val reFetch = getJson(ctx, userDocUrl, idToken)
                 ?: return errSnapshot(ctx, "Erreur lecture profil")
@@ -349,7 +421,12 @@ object FirebaseLicenseClient {
         }
 
         if (code !in 200..299) {
-            return errSnapshot(ctx, "Accès Firestore refusé (code $code)")
+            val detail = getRes.optJSONObject("error")?.optString("message", "") ?: ""
+            if (code == 403 && !verifiedNow) {
+                p.edit().putString("gateState", LicenseGateState.EMAIL_NOT_VERIFIED.name).apply()
+                return currentSnapshot(ctx)
+            }
+            return errSnapshot(ctx, if (detail.isNotEmpty()) "Accès refusé ($code) : $detail" else "Accès Firestore refusé (code $code)")
         }
 
         val fields = getRes.optJSONObject("fields") ?: return errSnapshot(ctx, "Profil invalide")
@@ -358,11 +435,14 @@ object FirebaseLicenseClient {
 
         if (!isAdminEmail && boundDevice == "unbound") {
             val boundNow = commitBindDeviceToExistingUser(ctx, idToken, uid, email)
-            if (!boundNow) {
-                p.edit().putString("gateState", LicenseGateState.DEVICE_USED_BY_OTHER.name)
-                    .putString("gateMessage", "Ce téléphone est déjà lié à un autre compte.")
-                    .apply()
-                return currentSnapshot(ctx)
+            if (!boundNow.first) {
+                if (boundNow.second == "DEVICE_LOCKED") {
+                    p.edit().putString("gateState", LicenseGateState.DEVICE_USED_BY_OTHER.name)
+                        .putString("gateMessage", "Ce téléphone est déjà lié à un autre compte.")
+                        .apply()
+                    return currentSnapshot(ctx)
+                }
+                return errSnapshot(ctx, boundNow.second)
             }
             val reFetch = getJson(ctx, userDocUrl, idToken) ?: getRes
             return parseAndPersistUserDoc(ctx, reFetch, email, false)
@@ -378,6 +458,165 @@ object FirebaseLicenseClient {
         }
 
         return parseAndPersistUserDoc(ctx, getRes, email, isAdminEmail)
+    }
+
+    fun adminFetchUsers(ctx: Context, forceTokenRefresh: Boolean = false): Pair<List<AdminUserEntry>, String?> {
+        val idToken = ensureFreshIdToken(ctx, forceRefresh = forceTokenRefresh)
+            ?: return Pair(emptyList(), "Réseau indisponible")
+        val url = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents/users?pageSize=200"
+        val res = getJson(ctx, url, idToken) ?: return Pair(emptyList(), "Serveur inaccessible")
+        val code = res.optInt("_httpCode", 500)
+        if ((code == 401 || code == 403) && !forceTokenRefresh) {
+            return adminFetchUsers(ctx, forceTokenRefresh = true)
+        }
+        if (code !in 200..299) {
+            val detail = res.optJSONObject("error")?.optString("message", "") ?: ""
+            return Pair(emptyList(), "Erreur Admin ($code)${if (detail.isNotEmpty()) ": $detail" else ""}")
+        }
+        val docs = res.optJSONArray("documents") ?: return Pair(emptyList(), null)
+        val out = mutableListOf<AdminUserEntry>()
+        for (i in 0 until docs.length()) {
+            val d = docs.optJSONObject(i) ?: continue
+            val fields = d.optJSONObject("fields") ?: continue
+            val name = d.optString("name", "")
+            val fallbackUid = name.substringAfterLast('/', "")
+            val uid = strField(fields, "uid").ifEmpty { fallbackUid }
+            if (uid.isEmpty()) continue
+            out.add(
+                AdminUserEntry(
+                    uid = uid,
+                    email = strField(fields, "email"),
+                    facebookUrl = strField(fields, "facebookUrl"),
+                    deviceId = strField(fields, "deviceId").ifEmpty { "unbound" },
+                    deviceModel = strField(fields, "deviceModel"),
+                    role = strField(fields, "role").ifEmpty { "user" },
+                    status = strField(fields, "status").ifEmpty { "pending" },
+                    validityPreset = strField(fields, "validityPreset").ifEmpty { "none" },
+                    accessTier = strField(fields, "accessTier").ifEmpty { "full" },
+                    expiresAtMs = timestampFieldMs(fields, "expiresAt"),
+                    adminNote = strField(fields, "adminNote")
+                )
+            )
+        }
+        val sorted = out.sortedWith(
+            compareBy<AdminUserEntry> {
+                when {
+                    it.role == "admin" -> 3
+                    it.status == "pending" -> 0
+                    it.status == "approved" -> 1
+                    else -> 2
+                }
+            }.thenBy { it.email.lowercase() }
+        )
+        return Pair(sorted, null)
+    }
+
+    fun adminUpdateUserAccess(
+        ctx: Context,
+        targetUid: String,
+        approveFinal: Boolean,
+        nextStatus: String,
+        preset: String,
+        accessTier: String,
+        adminNote: String
+    ): Pair<Boolean, String> {
+        val idToken = ensureFreshIdToken(ctx) ?: return Pair(false, "Token expiré")
+        val nowMs = trustedNowMs(ctx).takeIf { it > 0L } ?: System.currentTimeMillis()
+        val durationMs = when (preset) {
+            "15m" -> 15L * 60_000L
+            "5h" -> 5L * 3600_000L
+            "1d" -> 24L * 3600_000L
+            "5d" -> 5L * 24L * 3600_000L
+            "1m" -> 30L * 24L * 3600_000L
+            else -> null
+        }
+
+        val docName = "projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents/users/$targetUid"
+        val fields = JSONObject().apply {
+            put("status", sVal(nextStatus))
+            put("validityPreset", sVal(if (nextStatus == "rejected" || nextStatus == "revoked") "none" else preset))
+            put("accessTier", sVal(accessTier))
+            put("adminNote", sVal(adminNote.take(240)))
+            if (approveFinal && nextStatus == "approved" && durationMs != null) {
+                put("expiresAt", tsVal(nowMs + durationMs))
+            } else {
+                put("expiresAt", nullVal())
+            }
+            if (!approveFinal && nextStatus == "pending") {
+                put("approvedAt", nullVal())
+            }
+        }
+
+        val maskPaths = JSONArray().apply {
+            put("status")
+            put("validityPreset")
+            put("accessTier")
+            put("expiresAt")
+            put("adminNote")
+            if (!approveFinal && nextStatus == "pending") {
+                put("approvedAt")
+            }
+        }
+        val transforms = JSONArray().apply {
+            put(JSONObject().apply { put("fieldPath", "updatedAt"); put("setToServerValue", "REQUEST_TIME") })
+            if (approveFinal && nextStatus == "approved") {
+                put(JSONObject().apply { put("fieldPath", "approvedAt"); put("setToServerValue", "REQUEST_TIME") })
+            }
+        }
+        val writeObj = JSONObject().apply {
+            put("update", JSONObject().apply { put("name", docName); put("fields", fields) })
+            put("updateMask", JSONObject().apply { put("fieldPaths", maskPaths) })
+            put("updateTransforms", transforms)
+            put("currentDocument", JSONObject().apply { put("exists", true) })
+        }
+        val commitBody = JSONObject().apply { put("writes", JSONArray().put(writeObj)) }
+        val url = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents:commit"
+        val res = postJson(ctx, url, commitBody, idToken) ?: return Pair(false, "Erreur réseau")
+        val code = res.optInt("_httpCode", 500)
+        return if (code in 200..299) {
+            Pair(true, "Mise à jour enregistrée ✓")
+        } else {
+            val detail = res.optJSONObject("error")?.optString("message", "") ?: ""
+            Pair(false, "Échec ($code)${if (detail.isNotEmpty()) ": $detail" else ""}")
+        }
+    }
+
+    fun adminUnlinkDevice(ctx: Context, targetUid: String, oldDeviceId: String): Pair<Boolean, String> {
+        if (oldDeviceId.isEmpty() || oldDeviceId == "unbound" || oldDeviceId == "multi_device") {
+            return Pair(false, "Aucun téléphone lié")
+        }
+        val idToken = ensureFreshIdToken(ctx) ?: return Pair(false, "Token expiré")
+        val userDocName = "projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents/users/$targetUid"
+        val lockDocName = "projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents/deviceLocks/$oldDeviceId"
+
+        val userUpdate = JSONObject().apply {
+            put("update", JSONObject().apply {
+                put("name", userDocName)
+                put("fields", JSONObject().apply {
+                    put("deviceId", sVal("unbound"))
+                    put("deviceModel", sVal("Délié par admin"))
+                })
+            })
+            put("updateMask", JSONObject().apply {
+                put("fieldPaths", JSONArray().put("deviceId").put("deviceModel"))
+            })
+            put("updateTransforms", JSONArray().apply {
+                put(JSONObject().apply { put("fieldPath", "updatedAt"); put("setToServerValue", "REQUEST_TIME") })
+            })
+            put("currentDocument", JSONObject().apply { put("exists", true) })
+        }
+        val deleteLock = JSONObject().apply { put("delete", lockDocName) }
+        val commitBody = JSONObject().apply {
+            put("writes", JSONArray().put(userUpdate).put(deleteLock))
+        }
+        val url = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents:commit"
+        val res = postJson(ctx, url, commitBody, idToken) ?: return Pair(false, "Erreur réseau")
+        val code = res.optInt("_httpCode", 500)
+        return if (code in 200..299) {
+            Pair(true, "Téléphone délié ✓")
+        } else {
+            Pair(false, "Impossible de délier (HTTP $code)")
+        }
     }
 
     private fun refreshAfterAdminCreate(ctx: Context, url: String, idToken: String): LicenseSnapshot {
@@ -396,6 +635,7 @@ object FirebaseLicenseClient {
         val role = strField(fields, "role")
         val status = strField(fields, "status")
         val preset = strField(fields, "validityPreset")
+        val tier = strField(fields, "accessTier").ifEmpty { "full" }
         val fb = strField(fields, "facebookUrl")
         val boundDevice = strField(fields, "deviceId")
         val adminNote = strField(fields, "adminNote")
@@ -407,6 +647,7 @@ object FirebaseLicenseClient {
             .putString("facebookUrl", fb)
             .putString("status", status)
             .putString("validityPreset", preset)
+            .putString("accessTier", tier)
             .putLong("expiresAtMs", expiresMs)
             .putBoolean("isAdmin", isAdmin)
             .putString("boundDeviceId", boundDevice)
@@ -418,7 +659,7 @@ object FirebaseLicenseClient {
         return currentSnapshot(ctx)
     }
 
-    private fun createAdminDoc(ctx: Context, idToken: String, uid: String, email: String): Boolean {
+    private fun createAdminDoc(ctx: Context, idToken: String, uid: String, email: String): Pair<Boolean, String> {
         val docName = "projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents/users/$uid"
         val fields = JSONObject().apply {
             put("uid", sVal(uid))
@@ -429,6 +670,7 @@ object FirebaseLicenseClient {
             put("role", sVal("admin"))
             put("status", sVal("approved"))
             put("validityPreset", sVal("unlimited"))
+            put("accessTier", sVal("full"))
             put("approvedAt", nullVal())
             put("expiresAt", nullVal())
             put("adminNote", sVal("Administrateur principal"))
@@ -447,8 +689,9 @@ object FirebaseLicenseClient {
         }
         val commitBody = JSONObject().apply { put("writes", JSONArray().put(writeObj)) }
         val url = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents:commit"
-        val res = postJson(ctx, url, commitBody, idToken)
-        return res != null && res.optInt("_httpCode", 500) in 200..299
+        val res = postJson(ctx, url, commitBody, idToken) ?: return Pair(false, "Réseau inaccessible")
+        val code = res.optInt("_httpCode", 500)
+        return if (code in 200..299) Pair(true, "") else Pair(false, "Création Admin refusée (HTTP $code)")
     }
 
     private fun commitCreateUserWithDeviceLock(
@@ -457,7 +700,7 @@ object FirebaseLicenseClient {
         uid: String,
         email: String,
         fbUrl: String
-    ): Boolean {
+    ): Pair<Boolean, String> {
         val devId = getDeviceId(ctx)
         val devModel = getDeviceModelLabel()
         val userDocName = "projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents/users/$uid"
@@ -472,6 +715,7 @@ object FirebaseLicenseClient {
             put("role", sVal("user"))
             put("status", sVal("pending"))
             put("validityPreset", sVal("none"))
+            put("accessTier", sVal("full"))
             put("approvedAt", nullVal())
             put("expiresAt", nullVal())
             put("adminNote", sVal(""))
@@ -504,8 +748,15 @@ object FirebaseLicenseClient {
             put("writes", JSONArray().put(userWrite).put(lockWrite))
         }
         val url = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents:commit"
-        val res = postJson(ctx, url, commitBody, idToken)
-        return res != null && res.optInt("_httpCode", 500) in 200..299
+        val res = postJson(ctx, url, commitBody, idToken) ?: return Pair(false, "Coupure passagère réseau")
+        val code = res.optInt("_httpCode", 500)
+        if (code in 200..299) return Pair(true, "")
+        val msg = res.optJSONObject("error")?.optString("message", "") ?: ""
+        return if (code == 409 || code == 400 || msg.contains("ALREADY_EXISTS", true) || msg.contains("FAILED_PRECONDITION", true)) {
+            Pair(false, "DEVICE_LOCKED")
+        } else {
+            Pair(false, "Erreur création profil ($code) : $msg")
+        }
     }
 
     private fun commitBindDeviceToExistingUser(
@@ -513,7 +764,7 @@ object FirebaseLicenseClient {
         idToken: String,
         uid: String,
         email: String
-    ): Boolean {
+    ): Pair<Boolean, String> {
         val devId = getDeviceId(ctx)
         val devModel = getDeviceModelLabel()
         val userDocName = "projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents/users/$uid"
@@ -557,8 +808,15 @@ object FirebaseLicenseClient {
             put("writes", JSONArray().put(userUpdate).put(lockWrite))
         }
         val url = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents:commit"
-        val res = postJson(ctx, url, commitBody, idToken)
-        return res != null && res.optInt("_httpCode", 500) in 200..299
+        val res = postJson(ctx, url, commitBody, idToken) ?: return Pair(false, "Coupure passagère réseau")
+        val code = res.optInt("_httpCode", 500)
+        if (code in 200..299) return Pair(true, "")
+        val msg = res.optJSONObject("error")?.optString("message", "") ?: ""
+        return if (code == 409 || code == 400 || msg.contains("ALREADY_EXISTS", true) || msg.contains("FAILED_PRECONDITION", true)) {
+            Pair(false, "DEVICE_LOCKED")
+        } else {
+            Pair(false, "Erreur liaison téléphone ($code) : $msg")
+        }
     }
 
     private fun ensureFreshIdToken(ctx: Context, forceRefresh: Boolean = false): String? {
@@ -593,6 +851,12 @@ object FirebaseLicenseClient {
 
     private fun sVal(v: String) = JSONObject().apply { put("stringValue", v) }
     private fun nullVal() = JSONObject().apply { put("nullValue", JSONObject.NULL) }
+    private fun tsVal(ms: Long): JSONObject {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return JSONObject().apply { put("timestampValue", fmt.format(java.util.Date(ms))) }
+    }
 
     private fun strField(fields: JSONObject, key: String): String {
         return fields.optJSONObject(key)?.optString("stringValue", "") ?: ""
@@ -682,7 +946,7 @@ object FirebaseLicenseClient {
             msg.contains("EMAIL_EXISTS") -> "Cet e-mail est déjà enregistré (utilisez Connexion ou Mot de passe oublié)"
             msg.contains("OPERATION_NOT_ALLOWED") -> "Activez E-mail/Mot de passe dans Firebase Console"
             msg.contains("INVALID_LOGIN_CREDENTIALS") || msg.contains("INVALID_PASSWORD") || msg.contains("EMAIL_NOT_FOUND") ->
-                "E-mail ou mot de passe incorrect. Si compte Google : définissez votre mot de passe sur le site web (onglet Utilisateurs) ou via « Mot de passe oublié »."
+                "E-mail ou mot de passe incorrect. Si compte Google : définissez votre mot de passe sur le site web (onglet Administration) ou via « Mot de passe oublié »."
             msg.contains("TOO_MANY_ATTEMPTS") -> "Trop d'essais, patientez un instant"
             msg.isNotEmpty() -> msg
             else -> "Erreur d'authentification"

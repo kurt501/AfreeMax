@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -13,13 +14,17 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.view.accessibility.AccessibilityManager
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var screenAuth: View
     private lateinit var screenGate: View
     private lateinit var screenDashboard: View
+    private lateinit var screenAdmin: View
     private lateinit var tvAuthDeviceInfo: TextView
     private lateinit var btnAuthModeLogin: Button
     private lateinit var btnAuthModeRegister: Button
@@ -68,10 +74,29 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnAuthResendEmail: Button
     private lateinit var btnGateLogout: Button
     private lateinit var tvDashAccountInfo: TextView
+    private lateinit var btnDashAdmin: Button
     private lateinit var btnDashRefresh: Button
     private lateinit var btnAuthLogout: Button
+
+    private lateinit var btnAdminRefresh: Button
+    private lateinit var btnAdminBackToBot: Button
+    private lateinit var btnAdminLogout: Button
+    private lateinit var tvAdminEmail: TextView
+    private lateinit var tvAdminKpiPending: TextView
+    private lateinit var tvAdminKpiActive: TextView
+    private lateinit var tvAdminKpiOther: TextView
+    private lateinit var btnAdminFilterPending: Button
+    private lateinit var btnAdminFilterActive: Button
+    private lateinit var btnAdminFilterAll: Button
+    private lateinit var etAdminSearch: EditText
+    private lateinit var tvAdminStatusMsg: TextView
+    private lateinit var llAdminUsersContainer: LinearLayout
+
     private var authIsRegisterMode = false
     private var lastAuthSilentSyncMs = 0L
+    private var adminScreenOpen = false
+    private var adminFilter = "pending"
+    private var adminUsersCache: List<AdminUserEntry> = emptyList()
 
     private lateinit var tvAccessStatus: TextView
     private lateinit var tvVpnStatus: TextView
@@ -127,6 +152,7 @@ class MainActivity : AppCompatActivity() {
         screenAuth = findViewById(R.id.screenAuth)
         screenGate = findViewById(R.id.screenGate)
         screenDashboard = findViewById(R.id.screenDashboard)
+        screenAdmin = findViewById(R.id.screenAdmin)
         tvAuthDeviceInfo = findViewById(R.id.tvAuthDeviceInfo)
         btnAuthModeLogin = findViewById(R.id.btnAuthModeLogin)
         btnAuthModeRegister = findViewById(R.id.btnAuthModeRegister)
@@ -147,8 +173,23 @@ class MainActivity : AppCompatActivity() {
         btnAuthResendEmail = findViewById(R.id.btnAuthResendEmail)
         btnGateLogout = findViewById(R.id.btnGateLogout)
         tvDashAccountInfo = findViewById(R.id.tvDashAccountInfo)
+        btnDashAdmin = findViewById(R.id.btnDashAdmin)
         btnDashRefresh = findViewById(R.id.btnDashRefresh)
         btnAuthLogout = findViewById(R.id.btnAuthLogout)
+
+        btnAdminRefresh = findViewById(R.id.btnAdminRefresh)
+        btnAdminBackToBot = findViewById(R.id.btnAdminBackToBot)
+        btnAdminLogout = findViewById(R.id.btnAdminLogout)
+        tvAdminEmail = findViewById(R.id.tvAdminEmail)
+        tvAdminKpiPending = findViewById(R.id.tvAdminKpiPending)
+        tvAdminKpiActive = findViewById(R.id.tvAdminKpiActive)
+        tvAdminKpiOther = findViewById(R.id.tvAdminKpiOther)
+        btnAdminFilterPending = findViewById(R.id.btnAdminFilterPending)
+        btnAdminFilterActive = findViewById(R.id.btnAdminFilterActive)
+        btnAdminFilterAll = findViewById(R.id.btnAdminFilterAll)
+        etAdminSearch = findViewById(R.id.etAdminSearch)
+        tvAdminStatusMsg = findViewById(R.id.tvAdminStatusMsg)
+        llAdminUsersContainer = findViewById(R.id.llAdminUsersContainer)
 
         tvAccessStatus = findViewById(R.id.tvAccessStatus)
         tvVpnStatus = findViewById(R.id.tvVpnStatus)
@@ -200,6 +241,7 @@ class MainActivity : AppCompatActivity() {
         loadConfigIntoUi()
         requestNotificationsIfNeeded()
         setupAuthUiHandlers()
+        setupAdminUiHandlers()
 
         btnToggleManualCoords.setOnClickListener {
             val showing = llManualCoords.visibility == View.VISIBLE
@@ -326,13 +368,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveUiToConfig() {
         val prev = BotConfig.load(this)
-        val mode = when (rgMode.checkedRadioButtonId) {
+        val snap = FirebaseLicenseClient.currentSnapshot(this)
+        val rawMode = when (rgMode.checkedRadioButtonId) {
             R.id.rbModeShortsProfile -> 1
             R.id.rbModeVideos -> 2
             else -> 0
         }
-        val minW = (etMinWaitMs.text.toString().toLongOrNull() ?: prev.minWaitMs).coerceIn(100L, 2600L)
-        val maxW = (etMaxWaitMs.text.toString().toLongOrNull() ?: prev.maxWaitMs).coerceIn(minW.coerceAtLeast(150L), 2700L)
+        val mode = if (snap.isModeAllowed(rawMode)) {
+            rawMode
+        } else {
+            (0..2).firstOrNull { snap.isModeAllowed(it) } ?: 0
+        }
+        val minW = (etMinWaitMs.text.toString().toLongOrNull() ?: prev.minWaitMs).coerceIn(40L, 2600L)
+        val maxW = (etMaxWaitMs.text.toString().toLongOrNull() ?: prev.maxWaitMs).coerceIn(minW.coerceAtLeast(60L), 2700L)
         val updated = prev.copy(
             botMode = mode,
             blockedDomainsRaw = etBlockedDomains.text.toString().ifBlank { "afree-cloud.cfd" },
@@ -342,7 +390,7 @@ class MainActivity : AppCompatActivity() {
             autoTapShorts = swTapShorts.isChecked,
             minWaitMs = minW,
             maxWaitMs = maxW,
-            postLikeDelayMs = (etPostLikeDelayMs.text.toString().toLongOrNull() ?: prev.postLikeDelayMs).coerceIn(200L, 1500L),
+            postLikeDelayMs = (etPostLikeDelayMs.text.toString().toLongOrNull() ?: prev.postLikeDelayMs).coerceIn(140L, 1500L),
             maxVideosPerProfile = (etMaxProfileVideos.text.toString().toIntOrNull() ?: prev.maxVideosPerProfile).coerceAtLeast(0),
             likeXPercent = (etLikeX.text.toString().toIntOrNull() ?: prev.likeXPercent).coerceIn(2, 98),
             likeYPercent = (etLikeY.text.toString().toIntOrNull() ?: prev.likeYPercent).coerceIn(5, 95),
@@ -467,6 +515,15 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun performLogout() {
+        AfreeBotService.instance?.stopTask("Déconnexion")
+        adminScreenOpen = false
+        adminUsersCache = emptyList()
+        FirebaseLicenseClient.logout(this)
+        tvAuthFeedback.visibility = View.GONE
+        renderAuthState(FirebaseLicenseClient.currentSnapshot(this))
+    }
+
     private fun setupAuthUiHandlers() {
         val deviceText = "Appareil : ${FirebaseLicenseClient.getDeviceModelLabel()} (${FirebaseLicenseClient.getDeviceId(this)})"
         tvAuthDeviceInfo.text = deviceText
@@ -506,6 +563,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 uiHandler.post {
                     btnAuthSubmit.isEnabled = true
+                    if (res.isAdmin && res.isBotAllowed()) {
+                        openAdminWorkspace()
+                        return@post
+                    }
                     renderAuthState(res)
                     if (res.gate == LicenseGateState.ERROR) {
                         showAuthMessage(res.message, isError = true)
@@ -580,16 +641,346 @@ class MainActivity : AppCompatActivity() {
             }.start()
         }
 
-        val performLogout = {
-            AfreeBotService.instance?.stopTask("Déconnexion")
-            FirebaseLicenseClient.logout(this)
-            tvAuthFeedback.visibility = View.GONE
-            renderAuthState(FirebaseLicenseClient.currentSnapshot(this))
-        }
         btnAuthLogout.setOnClickListener { performLogout() }
         btnGateLogout.setOnClickListener { performLogout() }
 
-        renderAuthState(FirebaseLicenseClient.currentSnapshot(this))
+        val initialSnap = FirebaseLicenseClient.currentSnapshot(this)
+        if (initialSnap.isAdmin && initialSnap.isBotAllowed()) {
+            adminScreenOpen = true
+            loadAdminUsers()
+        }
+        renderAuthState(initialSnap)
+    }
+
+    private fun setupAdminUiHandlers() {
+        btnDashAdmin.setOnClickListener { openAdminWorkspace() }
+        btnAdminBackToBot.setOnClickListener {
+            adminScreenOpen = false
+            renderAuthState(FirebaseLicenseClient.currentSnapshot(this))
+        }
+        btnAdminLogout.setOnClickListener { performLogout() }
+        btnAdminRefresh.setOnClickListener { loadAdminUsers() }
+
+        val selectFilter = { f: String ->
+            adminFilter = f
+            updateAdminFilterButtons()
+            renderAdminUsersList()
+        }
+        btnAdminFilterPending.setOnClickListener { selectFilter("pending") }
+        btnAdminFilterActive.setOnClickListener { selectFilter("active") }
+        btnAdminFilterAll.setOnClickListener { selectFilter("all") }
+
+        etAdminSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                renderAdminUsersList()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        updateAdminFilterButtons()
+    }
+
+    private fun updateAdminFilterButtons() {
+        val activeBg = android.content.res.ColorStateList.valueOf(0xFFF59E0B.toInt())
+        val idleBg = android.content.res.ColorStateList.valueOf(0xFF1E293B.toInt())
+        val activeTxt = 0xFF0A0D12.toInt()
+        val idleTxt = 0xFFE2E8F0.toInt()
+
+        btnAdminFilterPending.backgroundTintList = if (adminFilter == "pending") activeBg else idleBg
+        btnAdminFilterPending.setTextColor(if (adminFilter == "pending") activeTxt else idleTxt)
+        btnAdminFilterActive.backgroundTintList = if (adminFilter == "active") activeBg else idleBg
+        btnAdminFilterActive.setTextColor(if (adminFilter == "active") activeTxt else idleTxt)
+        btnAdminFilterAll.backgroundTintList = if (adminFilter == "all") activeBg else idleBg
+        btnAdminFilterAll.setTextColor(if (adminFilter == "all") activeTxt else idleTxt)
+    }
+
+    private fun openAdminWorkspace() {
+        val snap = FirebaseLicenseClient.currentSnapshot(this)
+        if (!snap.isAdmin) return
+        adminScreenOpen = true
+        updateAdminFilterButtons()
+        renderAuthState(snap)
+        loadAdminUsers()
+    }
+
+    private fun loadAdminUsers() {
+        btnAdminRefresh.isEnabled = false
+        tvAdminStatusMsg.text = "Chargement des utilisateurs depuis Firestore..."
+        tvAdminStatusMsg.setTextColor(0xFF94A3B8.toInt())
+        Thread {
+            val (list, err) = FirebaseLicenseClient.adminFetchUsers(applicationContext)
+            uiHandler.post {
+                btnAdminRefresh.isEnabled = true
+                if (err != null) {
+                    tvAdminStatusMsg.text = err
+                    tvAdminStatusMsg.setTextColor(0xFFFCA5A5.toInt())
+                } else {
+                    adminUsersCache = list
+                    val nonAdmins = list.filter { it.role != "admin" }
+                    val now = FirebaseLicenseClient.trustedNowMs(this).takeIf { it > 0L } ?: System.currentTimeMillis()
+                    val pendingCount = nonAdmins.count { it.status == "pending" }
+                    val activeCount = nonAdmins.count {
+                        it.status == "approved" && (it.validityPreset == "unlimited" || it.expiresAtMs == 0L || it.expiresAtMs > now)
+                    }
+                    val otherCount = (nonAdmins.size - pendingCount - activeCount).coerceAtLeast(0)
+                    tvAdminKpiPending.text = pendingCount.toString()
+                    tvAdminKpiActive.text = activeCount.toString()
+                    tvAdminKpiOther.text = otherCount.toString()
+                    tvAdminStatusMsg.text = "${nonAdmins.size} utilisateur(s) · Choisis le type d'accès + la durée avant validation finale."
+                    tvAdminStatusMsg.setTextColor(0xFF34D399.toInt())
+                    renderAdminUsersList()
+                }
+            }
+        }.start()
+    }
+
+    private fun renderAdminUsersList() {
+        llAdminUsersContainer.removeAllViews()
+        val now = FirebaseLicenseClient.trustedNowMs(this).takeIf { it > 0L } ?: System.currentTimeMillis()
+        val q = etAdminSearch.text.toString().trim().lowercase()
+
+        val filtered = adminUsersCache.filter { u ->
+            if (u.role == "admin") return@filter false
+            val isExpired = u.status == "approved" && u.validityPreset != "unlimited" && u.expiresAtMs > 0L && u.expiresAtMs <= now
+            val isActive = u.status == "approved" && !isExpired
+            val matchesFilter = when (adminFilter) {
+                "pending" -> u.status == "pending"
+                "active" -> isActive
+                else -> true
+            }
+            if (!matchesFilter) return@filter false
+            if (q.isEmpty()) return@filter true
+            u.email.lowercase().contains(q) || u.facebookUrl.lowercase().contains(q) || u.deviceModel.lowercase().contains(q)
+        }
+
+        if (filtered.isEmpty()) {
+            val emptyTv = TextView(this).apply {
+                text = "Aucun compte dans cette catégorie."
+                setTextColor(0xFF94A3B8.toInt())
+                textSize = 13f
+                setPadding(16, 24, 16, 24)
+            }
+            llAdminUsersContainer.addView(emptyTv)
+            return
+        }
+
+        val dp = resources.displayMetrics.density
+        val pad = (12 * dp).toInt()
+        val gap = (8 * dp).toInt()
+
+        val tierCodes = arrayOf("full", "shorts_profile", "shorts_only", "videos_only")
+        val tierLabels = arrayOf("Accès complet (tout)", "Shorts + Profil", "Shorts seul", "Vidéos seul")
+        val presetCodes = arrayOf("15m", "5h", "1d", "5d", "1m", "unlimited")
+        val presetLabels = arrayOf("15 minutes", "5 heures", "1 jour", "5 jours", "1 mois", "Illimité")
+
+        for (u in filtered) {
+            val isExpired = u.status == "approved" && u.validityPreset != "unlimited" && u.expiresAtMs > 0L && u.expiresAtMs <= now
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_card)
+                setPadding(pad, pad, pad, pad)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (10 * dp).toInt() }
+            }
+
+            val badgeText = when {
+                u.status == "pending" -> if (u.validityPreset != "none") "PRÉ-CONFIGURÉ · EN ATTENTE" else "EN ATTENTE"
+                isExpired -> "EXPIRÉ"
+                u.status == "approved" -> "ACTIF"
+                u.status == "rejected" -> "REFUSÉ"
+                else -> "COUPÉ"
+            }
+            val badgeColor = when {
+                u.status == "pending" -> 0xFFFBBF24.toInt()
+                isExpired || u.status == "rejected" || u.status == "revoked" -> 0xFFF87171.toInt()
+                else -> 0xFF34D399.toInt()
+            }
+
+            val tvMail = TextView(this).apply {
+                text = "${u.email}  [$badgeText]"
+                setTextColor(badgeColor)
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+            }
+            card.addView(tvMail)
+
+            val fbLabel = u.facebookUrl.ifEmpty { "Aucun lien Facebook" }
+            val tvFb = TextView(this).apply {
+                text = "FB : $fbLabel"
+                setTextColor(0xFF38BDF8.toInt())
+                textSize = 12f
+                setPadding(0, (4 * dp).toInt(), 0, 0)
+                if (u.facebookUrl.startsWith("http")) {
+                    setOnClickListener {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.facebookUrl)))
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            }
+            card.addView(tvFb)
+
+            val devStatus = if (u.deviceId == "unbound") "Téléphone délié" else "${u.deviceModel.ifEmpty { "Android" }} (${u.deviceId})"
+            val tvDev = TextView(this).apply {
+                text = "Appareil : $devStatus"
+                setTextColor(0xFF94A3B8.toInt())
+                textSize = 11f
+                setPadding(0, (2 * dp).toInt(), 0, (6 * dp).toInt())
+            }
+            card.addView(tvDev)
+
+            val lblAccess = TextView(this).apply {
+                text = "Type d'accès :"
+                setTextColor(0xFFCBD5E1.toInt())
+                textSize = 11f
+            }
+            card.addView(lblAccess)
+
+            val spTier = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, tierLabels).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                setSelection(tierCodes.indexOf(u.accessTier).coerceAtLeast(0))
+            }
+            card.addView(spTier)
+
+            val lblDur = TextView(this).apply {
+                text = "Durée de licence :"
+                setTextColor(0xFFCBD5E1.toInt())
+                textSize = 11f
+                setPadding(0, (4 * dp).toInt(), 0, 0)
+            }
+            card.addView(lblDur)
+
+            val defaultPresetIdx = presetCodes.indexOf(u.validityPreset).let { if (it >= 0) it else 2 }
+            val spPreset = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, presetLabels).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                setSelection(defaultPresetIdx)
+            }
+            card.addView(spPreset)
+
+            val etNote = EditText(this).apply {
+                hint = "Note pour l'utilisateur (optionnel)"
+                setText(u.adminNote)
+                setTextColor(0xFFF8FAFC.toInt())
+                setHintTextColor(0xFF64748B.toInt())
+                textSize = 12f
+                setBackgroundResource(R.drawable.bg_input)
+            }
+            card.addView(etNote)
+
+            val btnRow1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, gap, 0, 0)
+            }
+
+            val runUpdate = { approveFinal: Boolean, nextStatus: String ->
+                val chosenTier = tierCodes[spTier.selectedItemPosition]
+                val chosenPreset = presetCodes[spPreset.selectedItemPosition]
+                val noteVal = etNote.text.toString().trim()
+                tvAdminStatusMsg.text = "Enregistrement pour ${u.email}..."
+                tvAdminStatusMsg.setTextColor(0xFFFBBF24.toInt())
+                Thread {
+                    val (ok, msg) = FirebaseLicenseClient.adminUpdateUserAccess(
+                        applicationContext,
+                        u.uid,
+                        approveFinal,
+                        nextStatus,
+                        chosenPreset,
+                        chosenTier,
+                        noteVal
+                    )
+                    uiHandler.post {
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                        if (ok) loadAdminUsers()
+                        else {
+                            tvAdminStatusMsg.text = msg
+                            tvAdminStatusMsg.setTextColor(0xFFFCA5A5.toInt())
+                        }
+                    }
+                }.start()
+            }
+
+            if (u.status == "pending") {
+                val btnPre = Button(this).apply {
+                    text = "Pré-config."
+                    textSize = 11f
+                    setTextColor(0xFF0A0D12.toInt())
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF38BDF8.toInt())
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6 }
+                    setOnClickListener { runUpdate(false, "pending") }
+                }
+                val btnApprove = Button(this).apply {
+                    text = "Valider"
+                    textSize = 11f
+                    setTextColor(0xFF0A0D12.toInt())
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF34D399.toInt())
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6 }
+                    setOnClickListener { runUpdate(true, "approved") }
+                }
+                val btnReject = Button(this).apply {
+                    text = "Refuser"
+                    textSize = 11f
+                    setTextColor(0xFFF8FAFC.toInt())
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFEF4444.toInt())
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f)
+                    setOnClickListener { runUpdate(false, "rejected") }
+                }
+                btnRow1.addView(btnPre)
+                btnRow1.addView(btnApprove)
+                btnRow1.addView(btnReject)
+            } else {
+                val btnApply = Button(this).apply {
+                    text = if (u.status == "approved" && !isExpired) "Mettre à jour" else "Réactiver"
+                    textSize = 11f
+                    setTextColor(0xFF0A0D12.toInt())
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF34D399.toInt())
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6 }
+                    setOnClickListener { runUpdate(true, "approved") }
+                }
+                val btnRevoke = Button(this).apply {
+                    text = "Couper"
+                    textSize = 11f
+                    setTextColor(0xFFF8FAFC.toInt())
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFEF4444.toInt())
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f)
+                    setOnClickListener { runUpdate(false, "revoked") }
+                }
+                btnRow1.addView(btnApply)
+                btnRow1.addView(btnRevoke)
+            }
+            card.addView(btnRow1)
+
+            if (u.deviceId != "unbound" && u.deviceId != "multi_device") {
+                val btnUnlink = Button(this).apply {
+                    text = "Délier ce téléphone"
+                    textSize = 11f
+                    setTextColor(0xFFFDE68A.toInt())
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF334155.toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = 4 }
+                    setOnClickListener {
+                        Thread {
+                            val (ok, msg) = FirebaseLicenseClient.adminUnlinkDevice(applicationContext, u.uid, u.deviceId)
+                            uiHandler.post {
+                                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                if (ok) loadAdminUsers()
+                            }
+                        }.start()
+                    }
+                }
+                card.addView(btnUnlink)
+            }
+
+            llAdminUsersContainer.addView(card)
+        }
     }
 
     private fun showAuthMessage(msg: String, isError: Boolean) {
@@ -603,6 +994,13 @@ class MainActivity : AppCompatActivity() {
         if (!allowed && (BotTelemetry.botRunning || BotTelemetry.botAutoPaused)) {
             AfreeBotService.instance?.stopTask("Licence inactive ou expirée")
         }
+        if (!snap.isAdmin) {
+            adminScreenOpen = false
+        }
+
+        val pendingAdminCount = adminUsersCache.count { it.role != "admin" && it.status == "pending" }
+        btnDashAdmin.visibility = if (snap.isAdmin) View.VISIBLE else View.GONE
+        btnDashAdmin.text = if (pendingAdminCount > 0) "Admin ($pendingAdminCount)" else "Admin"
 
         val showAuthScreen = snap.gate == LicenseGateState.LOGGED_OUT ||
             (snap.gate == LicenseGateState.ERROR && snap.email.isEmpty())
@@ -611,6 +1009,7 @@ class MainActivity : AppCompatActivity() {
             screenAuth.visibility = View.VISIBLE
             screenGate.visibility = View.GONE
             screenDashboard.visibility = View.GONE
+            screenAdmin.visibility = View.GONE
             etAuthEmail.visibility = View.VISIBLE
             etAuthPassword.visibility = View.VISIBLE
             etAuthFacebook.visibility = if (authIsRegisterMode) View.VISIBLE else View.GONE
@@ -619,11 +1018,47 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        if (allowed && snap.isAdmin && adminScreenOpen) {
+            screenAuth.visibility = View.GONE
+            screenGate.visibility = View.GONE
+            screenDashboard.visibility = View.GONE
+            screenAdmin.visibility = View.VISIBLE
+            tvAdminEmail.text = snap.email
+            return
+        }
+
         if (allowed) {
             screenAuth.visibility = View.GONE
             screenGate.visibility = View.GONE
+            screenAdmin.visibility = View.GONE
             screenDashboard.visibility = View.VISIBLE
             tvDashAccountInfo.text = "${snap.email} · ${snap.remainingLabel()}"
+
+            rbModeShortsFast.isEnabled = snap.isModeAllowed(0)
+            rbModeShortsFast.alpha = if (rbModeShortsFast.isEnabled) 1f else 0.4f
+            rbModeShortsProfile.isEnabled = snap.isModeAllowed(1)
+            rbModeShortsProfile.alpha = if (rbModeShortsProfile.isEnabled) 1f else 0.4f
+            rbModeVideos.isEnabled = snap.isModeAllowed(2)
+            rbModeVideos.alpha = if (rbModeVideos.isEnabled) 1f else 0.4f
+
+            val checkedMode = when (rgMode.checkedRadioButtonId) {
+                R.id.rbModeShortsProfile -> 1
+                R.id.rbModeVideos -> 2
+                else -> 0
+            }
+            if (!snap.isModeAllowed(checkedMode)) {
+                val fallbackMode = (0..2).firstOrNull { snap.isModeAllowed(it) } ?: 0
+                when (fallbackMode) {
+                    1 -> rbModeShortsProfile.isChecked = true
+                    2 -> rbModeVideos.isChecked = true
+                    else -> rbModeShortsFast.isChecked = true
+                }
+                val curCfg = BotConfig.load(this)
+                if (curCfg.botMode != fallbackMode) {
+                    BotConfig.save(this, curCfg.copy(botMode = fallbackMode))
+                }
+            }
+
             btnStartBot.isEnabled = true
             btnStartBot.alpha = 1f
             btnToggleVpn.isEnabled = true
@@ -635,6 +1070,7 @@ class MainActivity : AppCompatActivity() {
         screenAuth.visibility = View.GONE
         screenGate.visibility = View.VISIBLE
         screenDashboard.visibility = View.GONE
+        screenAdmin.visibility = View.GONE
 
         tvGateEmail.text = snap.email
         tvGateEmail.visibility = if (snap.email.isNotEmpty()) View.VISIBLE else View.GONE
@@ -659,7 +1095,11 @@ class MainActivity : AppCompatActivity() {
             LicenseGateState.PENDING_APPROVAL -> {
                 tvGateTitle.text = "En attente de validation Admin"
                 tvGateTitle.setTextColor(0xFFFBBF24.toInt())
-                tvGateSubtitle.text = "Votre compte est confirmé et associé à ce téléphone. L'administrateur doit maintenant activer votre durée d'accès."
+                tvGateSubtitle.text = if (snap.validityPreset != "none") {
+                    "Votre accès a été pré-configuré (${snap.accessTierLabel()} · ${snap.validityPreset}). En attente de la validation finale de l'administrateur."
+                } else {
+                    "Votre compte est confirmé et associé à ce téléphone. L'administrateur va choisir votre type d'accès puis valider votre compte."
+                }
                 etGateFacebook.visibility = View.GONE
                 btnGateSubmitFb.visibility = View.GONE
                 btnAuthResendEmail.visibility = View.GONE
