@@ -123,7 +123,7 @@ class AfreeBotService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         val dp = DeviceProfile.detect(this)
-        BotTelemetry.log("AfreeMax v1.9.2 Profil+Like + Flottant + Short Profil · ${dp.summaryLabel()}")
+        BotTelemetry.log("AfreeMax v1.9.3 Turbo (≤1.5s) + Anti-coupure · ${dp.summaryLabel()}")
         showFloatingOverlay()
     }
 
@@ -518,10 +518,10 @@ class AfreeBotService : AccessibilityService() {
             return
         }
         val elapsed = System.currentTimeMillis() - lastScreenshotAtMs
-        if (elapsed in 0..210L) {
+        if (elapsed in 0..95L) {
             handler.postDelayed({
                 if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, retryOnThrottle, hintCheck, onReady)
-            }, 220L - elapsed)
+            }, 100L - elapsed)
             return
         }
         val cropRect = Rect(activeWindowRect)
@@ -591,7 +591,7 @@ class AfreeBotService : AccessibilityService() {
                         if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retryOnThrottle) {
                             handler.postDelayed({
                                 if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, false, hintCheck, onReady)
-                            }, 300L)
+                            }, 160L)
                         } else {
                             if (errorCode != ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
                                 screenshotSecureBlocked = true
@@ -615,12 +615,16 @@ class AfreeBotService : AccessibilityService() {
             return
         }
         val elapsedNow = android.os.SystemClock.elapsedRealtime()
-        if (elapsedNow - lastLicenseCheckMs >= 45_000L) {
+        if (elapsedNow - lastLicenseCheckMs >= 60_000L) {
             lastLicenseCheckMs = elapsedNow
             Thread {
                 val fresh = FirebaseLicenseClient.refreshLicense(applicationContext)
                 if (!fresh.isBotAllowed() && BotTelemetry.botRunning) {
-                    handler.post { stopTask("Accès expiré ou coupé : ${fresh.message}") }
+                    if (fresh.gate == LicenseGateState.ERROR) {
+                        BotTelemetry.log("Coupure passagère (${fresh.message}) — session maintenue")
+                    } else {
+                        handler.post { stopTask("Accès expiré ou coupé : ${fresh.message}") }
+                    }
                 }
             }.start()
         }
@@ -788,13 +792,14 @@ class AfreeBotService : AccessibilityService() {
         }
         samePopupDismissAttempts++
         val countInWindow = popupErrorTimestampsMs.size
-        if (countInWindow >= 3) {
-            BotTelemetry.log("Notification d'erreur apparue 3× en 2 min → arrêt automatique")
-            stopTask("Arrêt : 3 erreurs en 2 min")
-            return
+        val extraBackoffMs = if (countInWindow >= 3) {
+            BotTelemetry.log("Réseau instable ($countInWindow alertes) → fermeture popup & reprise auto")
+            1400L
+        } else {
+            BotTelemetry.log("Notification erreur ($countInWindow/3) → clic OK & reprise")
+            420L
         }
-        BotTelemetry.log("Notification erreur ($countInWindow/3 en 2 min) → clic OK & reprise")
-        BotTelemetry.statusText = "Popup ($countInWindow/3) → OK"
+        BotTelemetry.statusText = "Popup ($countInWindow) → OK"
         updateOverlayUi()
 
         val cfg = BotConfig.load(this)
@@ -802,13 +807,13 @@ class AfreeBotService : AccessibilityService() {
             performAiTap(okPos.first, okPos.second, 6f, 4f) {
                 handler.postDelayed({
                     if (!abortIfOutsideAfree(cfg)) onResume()
-                }, 620L)
+                }, extraBackoffMs)
             }
         } else {
             performSafeBack(cfg)
             handler.postDelayed({
                 if (!abortIfOutsideAfree(cfg)) onResume()
-            }, 620L)
+            }, extraBackoffMs)
         }
     }
 
@@ -878,9 +883,10 @@ class AfreeBotService : AccessibilityService() {
         verifyWait: Long,
         attempt: Int,
         stabilityCheckPending: Boolean = false,
+        requireStabilityCheck: Boolean = false,
         onDone: (likedNow: Boolean) -> Unit
     ) {
-        val maxVerifyAttempts = 5
+        val maxVerifyAttempts = 4
         if (abortIfOutsideAfree(cfg)) return
         val curRoot = currentAfreeRoot(cfg)
         val quickPopupOk = findDialogOkByAccessibility(curRoot, dp.widthPx, dp.heightPx, dp)
@@ -891,26 +897,63 @@ class AfreeBotService : AccessibilityService() {
         if (isCommentsSheetVisible(curRoot, dp.heightPx)) {
             BotTelemetry.log("$labelPrefix : commentaires ouverts par erreur → RETOUR")
             performSafeBack(cfg)
-            handler.postDelayed({ onDone(false) }, 460L)
+            handler.postDelayed({ onDone(false) }, 320L)
             return
         }
-        if ((!cfg.enableVisionAi || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) &&
-            isLikeNodeAlreadySelected(curRoot, likeX.toInt(), likeY.toInt(), nearTolPx)
-        ) {
-            if (!stabilityCheckPending) {
+        if (isProfileWallVisible(curRoot)) {
+            BotTelemetry.log("$labelPrefix : profil ouvert → annulation essai suivant")
+            onDone(false)
+            return
+        }
+
+        val finishConfirmed = { targetX: Float, targetY: Float ->
+            if (requireStabilityCheck && !stabilityCheckPending) {
                 BotTelemetry.statusText = "$labelPrefix : vérif maintien..."
                 updateOverlayUi()
                 handler.postDelayed({
-                    confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, true, onDone)
+                    confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetX, targetY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, true, requireStabilityCheck, onDone)
                 }, verifyWait)
-                return
+            } else {
+                popupErrorTimestampsMs.clear()
+                val likes = BotTelemetry.likesCount.incrementAndGet()
+                BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
+                updateOverlayUi()
+                onDone(true)
             }
-            val likes = BotTelemetry.likesCount.incrementAndGet()
-            BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
-            updateOverlayUi()
-            onDone(true)
+        }
+
+        if (isLikeNodeAlreadySelected(curRoot, likeX.toInt(), likeY.toInt(), nearTolPx)) {
+            finishConfirmed(likeX, likeY)
             return
         }
+
+        // Voie ultra-rapide (<= 1.5s comme Afreeprov2) : au 1er essai, vérifier uniquement la zone cœur sans relancer toute l'analyse plein écran
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !screenshotSecureBlocked && attempt == 1 && !requireStabilityCheck) {
+            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX + 6, radiusY + 6) { isOrange, _ ->
+                if (abortIfOutsideAfree(cfg)) return@checkHeartOrWhiteHeader
+                val rNow = currentAfreeRoot(cfg)
+                val popupOk = findDialogOkByAccessibility(rNow, dp.widthPx, dp.heightPx, dp)
+                if (popupOk != null) {
+                    handleErrorPopupOk(popupOk) { onDone(false) }
+                    return@checkHeartOrWhiteHeader
+                }
+                if (isOrange || isLikeNodeAlreadySelected(rNow, likeX.toInt(), likeY.toInt(), nearTolPx)) {
+                    finishConfirmed(likeX, likeY)
+                } else {
+                    val nextAttempt = attempt + 1
+                    BotTelemetry.log("$labelPrefix : cœur non validé → essai $nextAttempt/$maxVerifyAttempts")
+                    BotTelemetry.statusText = "$labelPrefix : essai $nextAttempt/$maxVerifyAttempts..."
+                    updateOverlayUi()
+                    performAiTap(likeX, likeY, 4f, 4f) {
+                        handler.postDelayed({
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, requireStabilityCheck, onDone)
+                        }, verifyWait)
+                    }
+                }
+            }
+            return
+        }
+
         if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val hint = Triple(likeX, likeY, Pair(radiusX + 10, radiusY + 10))
             captureAiAnalysis(cfg, dp, hintCheck = hint) { freshAi ->
@@ -924,7 +967,7 @@ class AfreeBotService : AccessibilityService() {
                 if (freshAi?.screen == AiScreenType.COMMENTS_SHEET || isCommentsSheetVisible(freshRoot, dp.heightPx)) {
                     BotTelemetry.log("$labelPrefix : feuille commentaires → RETOUR")
                     performSafeBack(cfg)
-                    handler.postDelayed({ onDone(false) }, 460L)
+                    handler.postDelayed({ onDone(false) }, 320L)
                     return@captureAiAnalysis
                 }
                 if (freshAi != null && (freshAi.screen == AiScreenType.PROFILE_WALL || isProfileWallVisible(freshRoot))) {
@@ -941,18 +984,7 @@ class AfreeBotService : AccessibilityService() {
                 val targetPos = safeAiHeart ?: Pair(likeX, likeY)
                 val confirmedOrange = aiOrange || (freshAi?.hintOrange == true)
                 if (confirmedOrange) {
-                    if (!stabilityCheckPending) {
-                        BotTelemetry.statusText = "$labelPrefix : confirmation maintien..."
-                        updateOverlayUi()
-                        handler.postDelayed({
-                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetPos.first, targetPos.second, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, true, onDone)
-                        }, verifyWait)
-                    } else {
-                        val likes = BotTelemetry.likesCount.incrementAndGet()
-                        BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
-                        updateOverlayUi()
-                        onDone(true)
-                    }
+                    finishConfirmed(targetPos.first, targetPos.second)
                 } else if (attempt < maxVerifyAttempts) {
                     val nextAttempt = attempt + 1
                     val reason = if (stabilityCheckPending) "délike auto détecté" else "IA ne voit pas encore le orange"
@@ -961,7 +993,7 @@ class AfreeBotService : AccessibilityService() {
                     updateOverlayUi()
                     performAiTap(targetPos.first, targetPos.second, 5f, 5f) {
                         handler.postDelayed({
-                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetPos.first, targetPos.second, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, onDone)
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetPos.first, targetPos.second, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, requireStabilityCheck, onDone)
                         }, verifyWait)
                     }
                 } else {
@@ -980,18 +1012,7 @@ class AfreeBotService : AccessibilityService() {
                     return@checkHeartOrWhiteHeader
                 }
                 if (isOrange) {
-                    if (!stabilityCheckPending) {
-                        BotTelemetry.statusText = "$labelPrefix : confirmation maintien..."
-                        updateOverlayUi()
-                        handler.postDelayed({
-                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, true, onDone)
-                        }, verifyWait)
-                    } else {
-                        val likes = BotTelemetry.likesCount.incrementAndGet()
-                        BotTelemetry.statusText = "$labelPrefix liké ✓ (#$likes)"
-                        updateOverlayUi()
-                        onDone(true)
-                    }
+                    finishConfirmed(likeX, likeY)
                 } else if (attempt < maxVerifyAttempts) {
                     val nextAttempt = attempt + 1
                     val reason = if (stabilityCheckPending) "délike auto détecté" else "cœur non validé"
@@ -1000,7 +1021,7 @@ class AfreeBotService : AccessibilityService() {
                     updateOverlayUi()
                     performAiTap(likeX, likeY, 5f, 5f) {
                         handler.postDelayed({
-                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, onDone)
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, requireStabilityCheck, onDone)
                         }, verifyWait)
                     }
                 } else {
@@ -1030,16 +1051,17 @@ class AfreeBotService : AccessibilityService() {
         nearTolPx: Int,
         preCheckedOrange: Boolean?,
         labelPrefix: String,
+        requireStabilityCheck: Boolean = false,
         onAlreadyLiked: () -> Unit,
         onDone: (likedNow: Boolean) -> Unit
     ) {
-        val verifyWait = cfg.postLikeDelayMs.coerceIn(250L, 1500L)
+        val verifyWait = cfg.postLikeDelayMs.coerceIn(140L, 1500L)
 
         val doFirstTap = {
             if (!abortIfOutsideAfree(cfg)) {
-                performAiTap(likeX, likeY, 6f, 6f) {
+                performAiTap(likeX, likeY, 5f, 5f) {
                     handler.postDelayed({
-                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, 1, false, onDone)
+                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, 1, false, requireStabilityCheck, onDone)
                     }, verifyWait)
                 }
             }
@@ -1181,7 +1203,7 @@ class AfreeBotService : AccessibilityService() {
                             ?: Pair(w * cfg.authorXPercent / 100f, h * cfg.authorYPercent / 100f)
                         performAiTap(authorPos.first, authorPos.second, 8f, 5f) {
                             currentStep = Step.PROFILE_GRID
-                            scheduleNextStep(dp.playerLoadDelayMs + 160L)
+                            scheduleNextStep(dp.playerLoadDelayMs)
                         }
                     }
                 } else {
@@ -1396,7 +1418,7 @@ class AfreeBotService : AccessibilityService() {
         updateOverlayUi()
         performAiTap(pos.first, pos.second, 12f, 16f) {
             currentStep = Step.PROFILE_SHORT_PLAYER
-            scheduleNextStep(dp.playerLoadDelayMs + 220L)
+            scheduleNextStep(dp.playerLoadDelayMs + 60L)
         }
     }
 
@@ -1418,7 +1440,7 @@ class AfreeBotService : AccessibilityService() {
         }
         if (isCommentsSheetVisible(curRoot, dp.heightPx)) {
             performSafeBack(cfg)
-            handler.postDelayed({ onFinished(false) }, 460L)
+            handler.postDelayed({ onFinished(false) }, 320L)
             return
         }
         if (isProfileWallVisible(curRoot)) {
@@ -1432,25 +1454,17 @@ class AfreeBotService : AccessibilityService() {
         val handleCheckResult = { stillOrange: Boolean, tapX: Float, tapY: Float ->
             if (!abortIfOutsideAfree(cfg)) {
                 if (stillOrange) {
-                    if (holdRound < 2) {
-                        BotTelemetry.statusText = "Short profil : maintien (2/2)..."
-                        updateOverlayUi()
-                        handler.postDelayed({
-                            verifyProfileLikeHoldAndExit(cfg, dp, tapX, tapY, 2, recoverAttempts, onFinished)
-                        }, 700L)
-                    } else {
-                        BotTelemetry.log("Short profil maintenu ✓ → retour grille")
-                        onFinished(true)
-                    }
+                    BotTelemetry.log("Short profil maintenu ✓ → retour grille")
+                    onFinished(true)
                 } else if (recoverAttempts < 3) {
                     val nextRec = recoverAttempts + 1
-                    BotTelemetry.log("Short profil déliké (maintien $holdRound) → re-like $nextRec/3")
+                    BotTelemetry.log("Short profil déliké → re-like $nextRec/3")
                     BotTelemetry.statusText = "Re-like Short profil ($nextRec/3)..."
                     updateOverlayUi()
                     performAiTap(tapX, tapY, 4f, 4f) {
                         handler.postDelayed({
                             verifyProfileLikeHoldAndExit(cfg, dp, tapX, tapY, 1, nextRec, onFinished)
-                        }, 650L)
+                        }, 540L)
                     }
                 } else {
                     BotTelemetry.log("Short profil instable après 3 reprises → retour")
@@ -1582,7 +1596,7 @@ class AfreeBotService : AccessibilityService() {
                 performSafeBack(cfg)
                 profileTileIdx++
                 currentStep = Step.PROFILE_GRID
-                scheduleNextStep(480L)
+                scheduleNextStep(300L)
             }
         }
 
@@ -1599,9 +1613,8 @@ class AfreeBotService : AccessibilityService() {
             preCheckedOrange = preOrange,
             labelPrefix = "Profil",
             onAlreadyLiked = {
-                // Double vérification avant retour pour ne jamais quitter sur un faux déjà-liké ou délike
                 handler.postDelayed({
-                    verifyProfileLikeHoldAndExit(cfg, dp, heartPos.first, heartPos.second, 2, 0) { stayed ->
+                    verifyProfileLikeHoldAndExit(cfg, dp, heartPos.first, heartPos.second, 1, 0) { stayed ->
                         if (stayed) {
                             profileConsecutiveLiked++
                         } else {
@@ -1610,10 +1623,10 @@ class AfreeBotService : AccessibilityService() {
                         profileVideosDone++
                         afterProfileShort()
                     }
-                }, 420L)
+                }, 300L)
             },
             onDone = { likedNow ->
-                BotTelemetry.statusText = "Short profil : vérif maintien (1/2)..."
+                BotTelemetry.statusText = "Short profil : vérif maintien..."
                 updateOverlayUi()
                 handler.postDelayed({
                     verifyProfileLikeHoldAndExit(cfg, dp, heartPos.first, heartPos.second, 1, 0) { stayed ->
@@ -1621,7 +1634,7 @@ class AfreeBotService : AccessibilityService() {
                         profileVideosDone++
                         afterProfileShort()
                     }
-                }, 900L)
+                }, 580L)
             }
         )
     }
@@ -1641,17 +1654,17 @@ class AfreeBotService : AccessibilityService() {
                     currentStep = Step.SHORTS_FEED
                     performScrollNext(w, h, dp) {
                         skipProfileOpenForCurrentShort = false
-                        scheduleNextStep(380L)
+                        scheduleNextStep(220L)
                     }
-                }, 560L)
+                }, 360L)
             } else {
                 currentStep = Step.SHORTS_FEED
                 performScrollNext(w, h, dp) {
                     skipProfileOpenForCurrentShort = false
-                    scheduleNextStep(380L)
+                    scheduleNextStep(220L)
                 }
             }
-        }, 740L)
+        }, 420L)
     }
 
     private fun computeOneVideoCardSwipePx(w: Int, h: Int, dp: DeviceProfile): Float {
@@ -1666,7 +1679,7 @@ class AfreeBotService : AccessibilityService() {
         val endX = (startX + (Random.nextFloat() - 0.5f) * 24f).coerceIn(w * 0.28f, w * 0.72f)
         val y1 = (dp.usableBottomPx - (72f + Random.nextFloat() * 24f) * dp.density).coerceIn(h * 0.56f, h * 0.76f)
         val y2 = (y1 - swipePx).coerceAtLeast(dp.statusBarPx + 30f * dp.density)
-        performZeroFlingSwipe(startX, y1, endX, y2, 240L + Random.nextLong(40L), 140L, onComplete)
+        performZeroFlingSwipe(startX, y1, endX, y2, 170L + Random.nextLong(28L), 90L, onComplete)
     }
 
     private fun stepVideosFeed(
@@ -1689,7 +1702,7 @@ class AfreeBotService : AccessibilityService() {
                 BotTelemetry.statusText = "Retour liste Vidéos..."
                 updateOverlayUi()
                 performSafeBack(cfg)
-                scheduleNextStep(520L)
+                scheduleNextStep(340L)
                 return
             }
             abortVideoToFeedPending = false
@@ -1697,7 +1710,7 @@ class AfreeBotService : AccessibilityService() {
             if (onFeed) {
                 BotTelemetry.log("Liste Vidéos confirmée → carte suivante")
                 performSingleVideoCardScroll(w, h, dp) {
-                    scheduleNextStep(280L)
+                    scheduleNextStep(140L)
                 }
                 return
             }
@@ -1793,7 +1806,7 @@ class AfreeBotService : AccessibilityService() {
         videoWaitRetries = 0
         performAiTap(target.first, target.second, 8f, 8f) {
             currentStep = Step.VIDEO_PLAYER
-            scheduleNextStep(dp.playerLoadDelayMs + 80L)
+            scheduleNextStep(dp.playerLoadDelayMs)
         }
     }
 
@@ -1877,7 +1890,7 @@ class AfreeBotService : AccessibilityService() {
                 abortVideoBackAttempts = 1
                 performSafeBack(cfg)
                 currentStep = Step.VIDEOS_FEED
-                scheduleNextStep(500L)
+                scheduleNextStep(300L)
             }
         }
 
@@ -2636,10 +2649,10 @@ class AfreeBotService : AccessibilityService() {
             return
         }
         val elapsed = System.currentTimeMillis() - lastScreenshotAtMs
-        if (elapsed in 0..210L) {
+        if (elapsed in 0..95L) {
             handler.postDelayed({
                 checkHeartOrWhiteHeader(cx, cy, screenW, screenH, radiusX, radiusY, retryOnThrottle, callback)
-            }, 220L - elapsed)
+            }, 100L - elapsed)
             return
         }
         val offX = if (activeWindowRect.width() > 0) activeWindowRect.left else 0
@@ -2709,7 +2722,7 @@ class AfreeBotService : AccessibilityService() {
                         if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retryOnThrottle) {
                             handler.postDelayed({
                                 checkHeartOrWhiteHeader(cx, cy, screenW, screenH, radiusX, radiusY, false, callback)
-                            }, 300L)
+                            }, 160L)
                         } else {
                             handler.post { callback(false, false) }
                         }
@@ -2808,7 +2821,7 @@ class AfreeBotService : AccessibilityService() {
             tx = tx.coerceIn(minX, maxX)
             ty = ty.coerceIn(minY, maxY)
         }
-        val dur = if (activeWindowIsFloating) 82L + Random.nextLong(26L) else 48L + Random.nextLong(26L)
+        val dur = if (activeWindowIsFloating) 54L + Random.nextLong(18L) else 32L + Random.nextLong(16L)
         val path = Path().apply { moveTo(tx, ty) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
@@ -2821,7 +2834,7 @@ class AfreeBotService : AccessibilityService() {
                 } else if (activeWindowIsFloating && allowRetry) {
                     handler.postDelayed({
                         performAiTap(cx, cy, jitterX * 0.5f, jitterY * 0.5f, false, onComplete)
-                    }, 90L)
+                    }, 70L)
                 } else {
                     onComplete()
                 }
@@ -2848,7 +2861,7 @@ class AfreeBotService : AccessibilityService() {
             moveTo(offX + startX, offY + y1)
             quadTo(offX + midX, offY + midY, offX + endX, offY + y2)
         }
-        val dur = 160L + Random.nextLong(48L)
+        val dur = 110L + Random.nextLong(28L)
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
             .build()

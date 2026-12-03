@@ -11,9 +11,9 @@ data class BotConfig(
     val skipAlreadyLiked: Boolean = true,
     val autoTapShorts: Boolean = true,
     val enableVisionAi: Boolean = true,
-    val minWaitMs: Long = 180L,
-    val maxWaitMs: Long = 360L,
-    val postLikeDelayMs: Long = 500L,
+    val minWaitMs: Long = 80L,
+    val maxWaitMs: Long = 160L,
+    val postLikeDelayMs: Long = 240L,
     val likeXPercent: Int = 94,
     val likeYPercent: Int = 64,
     val videoLikeXPercent: Int = 35,
@@ -40,7 +40,7 @@ data class BotConfig(
 
     companion object {
         private const val PREFS = "afreemax_prefs"
-        private const val CONFIG_VERSION = 8
+        private const val CONFIG_VERSION = 9
 
         fun load(ctx: Context): BotConfig {
             val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -73,11 +73,13 @@ data class BotConfig(
             } else if (savedVersion < CONFIG_VERSION) {
                 p.edit()
                     .putInt("configVersion", CONFIG_VERSION)
-                    .putLong("postLikeDelayMs", 500L)
+                    .putLong("minWaitMs", dp.minWaitMs)
+                    .putLong("maxWaitMs", dp.maxWaitMs)
+                    .putLong("postLikeDelayMs", dp.postLikeDelayMs)
                     .apply()
             }
-            val minW = p.getLong("minWaitMs", dp.minWaitMs).coerceIn(100L, 2600L)
-            val maxW = p.getLong("maxWaitMs", dp.maxWaitMs).coerceIn(minW.coerceAtLeast(150L), 2700L)
+            val minW = p.getLong("minWaitMs", dp.minWaitMs).coerceIn(40L, 2600L)
+            val maxW = p.getLong("maxWaitMs", dp.maxWaitMs).coerceIn(minW.coerceAtLeast(60L), 2700L)
             return BotConfig(
                 targetPackage = p.getString("targetPackage", "com.arround.afree") ?: "com.arround.afree",
                 blockedDomainsRaw = p.getString("blockedDomainsRaw", "afree-cloud.cfd") ?: "afree-cloud.cfd",
@@ -88,7 +90,7 @@ data class BotConfig(
                 enableVisionAi = p.getBoolean("enableVisionAi", true),
                 minWaitMs = minW,
                 maxWaitMs = maxW,
-                postLikeDelayMs = p.getLong("postLikeDelayMs", dp.postLikeDelayMs).coerceIn(200L, 1500L),
+                postLikeDelayMs = p.getLong("postLikeDelayMs", dp.postLikeDelayMs).coerceIn(140L, 1500L),
                 likeXPercent = p.getInt("likeXPercent", dp.shortLikeX).coerceIn(2, 98),
                 likeYPercent = p.getInt("likeYPercent", dp.shortLikeY).coerceIn(5, 95),
                 videoLikeXPercent = p.getInt("videoLikeXPercent", dp.videoLikeX).coerceIn(2, 98),

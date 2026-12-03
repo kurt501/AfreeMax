@@ -182,13 +182,13 @@ data class DeviceProfile(
             }
 
             val isBudgetDpi = densityDpi <= 320 || family == "Tecno/Infinix"
-            val minWait = if (isBudgetDpi) 220L else 180L
-            val maxWait = if (isBudgetDpi) 430L else 360L
-            val postLike = 500L
+            val minWait = if (isBudgetDpi) 100L else 80L
+            val maxWait = if (isBudgetDpi) 190L else 160L
+            val postLike = 240L
             val playerLoad = when {
-                isBudgetDpi -> 800L
-                family == "Xiaomi/Redmi" -> 700L
-                else -> 640L
+                isBudgetDpi -> 440L
+                family == "Xiaomi/Redmi" -> 380L
+                else -> 340L
             }
 
             val shortLikeX = if (widthDp <= 360f) 93 else 94

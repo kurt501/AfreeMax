@@ -159,10 +159,10 @@ object FirebaseLicenseClient {
         val snap = currentSnapshot(ctx)
         if (!snap.isBotAllowed()) return false
         if (snap.isAdmin) return true
-        // Exiger une synchro serveur récente (< 6 min) pour bloquer la triche hors ligne
+        // Tolérer jusqu'à 15 min de coupure réseau passagère tout en bloquant la triche hors ligne prolongée
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val lastSync = p.getLong("serverElapsedAnchorMs", 0L)
-        return lastSync > 0L && (SystemClock.elapsedRealtime() - lastSync) <= 360_000L
+        return lastSync > 0L && (SystemClock.elapsedRealtime() - lastSync) <= 900_000L
     }
 
     fun normalizeFacebook(raw: String): String? {
@@ -285,13 +285,13 @@ object FirebaseLicenseClient {
         return refreshLicense(ctx)
     }
 
-    fun refreshLicense(ctx: Context): LicenseSnapshot {
+    fun refreshLicense(ctx: Context, forceTokenRefresh: Boolean = false): LicenseSnapshot {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val uid = p.getString("uid", "") ?: ""
         if (uid.isEmpty()) return currentSnapshot(ctx)
 
-        val idToken = ensureFreshIdToken(ctx, forceRefresh = true)
-            ?: return errSnapshot(ctx, "Session expirée, reconnectez-vous")
+        val idToken = ensureFreshIdToken(ctx, forceRefresh = forceTokenRefresh)
+            ?: return errSnapshot(ctx, "Réseau momentanément indisponible")
 
         // Vérifier emailVerified via accounts:lookup
         val lookupBody = JSONObject().apply { put("idToken", idToken) }
@@ -314,9 +314,15 @@ object FirebaseLicenseClient {
         val isAdminEmail = email.equals(ADMIN_EMAIL, ignoreCase = true)
         val userDocUrl = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/$FIRESTORE_DB_ID/documents/users/$uid"
         val getRes = getJson(ctx, userDocUrl, idToken)
-            ?: return errSnapshot(ctx, "Serveur inaccessible (vérifiez internet)")
+            ?: return errSnapshot(ctx, "Coupure passagère : serveur inaccessible")
 
         val code = getRes.optInt("_httpCode", 500)
+        if (code == 401 && !forceTokenRefresh) {
+            return refreshLicense(ctx, forceTokenRefresh = true)
+        }
+        if (code >= 500 || code == 429) {
+            return errSnapshot(ctx, "Serveur temporairement indisponible (HTTP $code)")
+        }
         if (code == 404) {
             if (isAdminEmail) {
                 createAdminDoc(ctx, idToken, uid, email)
