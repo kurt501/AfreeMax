@@ -608,35 +608,7 @@ class AfreeBotService : AccessibilityService() {
 
     private fun runSingleStep() {
         if (!BotTelemetry.botRunning) return
-        val rawCfg = BotConfig.load(this)
-
-        if (!FirebaseLicenseClient.isAccessAllowedLocally(this)) {
-            stopTask("Abonnement expiré ou accès non autorisé")
-            return
-        }
-        val activeSnap = FirebaseLicenseClient.currentSnapshot(this)
-        val cfg = if (!activeSnap.isModeAllowed(rawCfg.botMode)) {
-            val forcedMode = if (activeSnap.accessTier == "videos_only") 2 else 0
-            val updated = rawCfg.copy(botMode = forcedMode)
-            BotConfig.save(this, updated)
-            updated
-        } else {
-            rawCfg
-        }
-        val elapsedNow = android.os.SystemClock.elapsedRealtime()
-        if (elapsedNow - lastLicenseCheckMs >= 60_000L) {
-            lastLicenseCheckMs = elapsedNow
-            Thread {
-                val fresh = FirebaseLicenseClient.refreshLicense(applicationContext)
-                if (!fresh.isBotAllowed() && BotTelemetry.botRunning) {
-                    if (fresh.gate == LicenseGateState.ERROR) {
-                        BotTelemetry.log("Coupure passagère (${fresh.message}) — session maintenue")
-                    } else {
-                        handler.post { stopTask("Accès expiré ou coupé : ${fresh.message}") }
-                    }
-                }
-            }.start()
-        }
+        val cfg = BotConfig.load(this)
 
         if (cfg.sessionLimit > 0 && BotTelemetry.likesCount.get() >= cfg.sessionLimit) {
             stopTask("Limite de ${cfg.sessionLimit} likes atteinte")

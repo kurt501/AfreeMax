@@ -318,14 +318,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         uiHandler.post(refreshTick)
-        val snap = FirebaseLicenseClient.currentSnapshot(this)
-        if (snap.gate != LicenseGateState.LOGGED_OUT && android.os.SystemClock.elapsedRealtime() - lastAuthSilentSyncMs > 15_000L) {
-            lastAuthSilentSyncMs = android.os.SystemClock.elapsedRealtime()
-            Thread {
-                val res = FirebaseLicenseClient.refreshLicense(applicationContext)
-                uiHandler.post { renderAuthState(res) }
-            }.start()
-        }
+        renderAuthState(FirebaseLicenseClient.currentSnapshot(this))
     }
 
     override fun onPause() {
@@ -644,12 +637,8 @@ class MainActivity : AppCompatActivity() {
         btnAuthLogout.setOnClickListener { performLogout() }
         btnGateLogout.setOnClickListener { performLogout() }
 
-        val initialSnap = FirebaseLicenseClient.currentSnapshot(this)
-        if (initialSnap.isAdmin && initialSnap.isBotAllowed()) {
-            adminScreenOpen = true
-            loadAdminUsers()
-        }
-        renderAuthState(initialSnap)
+        adminScreenOpen = false
+        renderAuthState(FirebaseLicenseClient.currentSnapshot(this))
     }
 
     private fun setupAdminUiHandlers() {
@@ -990,6 +979,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderAuthState(snap: LicenseSnapshot) {
+        adminScreenOpen = false
+        btnDashAdmin.visibility = View.GONE
+        btnDashRefresh.visibility = View.GONE
+        btnAuthLogout.visibility = View.GONE
+        screenAuth.visibility = View.GONE
+        screenGate.visibility = View.GONE
+        screenAdmin.visibility = View.GONE
+        screenDashboard.visibility = View.VISIBLE
+        tvDashAccountInfo.text = "v1.9.5 · Accès libre (IA Vision)"
+
+        rbModeShortsFast.isEnabled = true
+        rbModeShortsFast.alpha = 1f
+        rbModeShortsProfile.isEnabled = true
+        rbModeShortsProfile.alpha = 1f
+        rbModeVideos.isEnabled = true
+        rbModeVideos.alpha = 1f
+        btnStartBot.isEnabled = true
+        btnStartBot.alpha = 1f
+        btnToggleVpn.isEnabled = true
+        btnToggleVpn.alpha = 1f
+        return
+    }
+
+    private fun renderAuthStateLegacy(snap: LicenseSnapshot) {
         val allowed = snap.isBotAllowed() && FirebaseLicenseClient.isAccessAllowedLocally(this)
         if (!allowed && (BotTelemetry.botRunning || BotTelemetry.botAutoPaused)) {
             AfreeBotService.instance?.stopTask("Licence inactive ou expirée")

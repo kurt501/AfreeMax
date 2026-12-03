@@ -13,7 +13,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fillViewport="true"
-        android:visibility="visible">
+        android:visibility="gone">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -336,7 +336,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fillViewport="true"
-        android:visibility="gone">
+        android:visibility="visible">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -372,7 +372,7 @@
                         android:layout_marginTop="2dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="v1.8 · IA Vision Autonome"
+                        android:text="v1.9.5 · Accès libre (IA Vision)"
                         android:textColor="#94A3B8"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -402,6 +402,7 @@
                     android:text="Sync"
                     android:textColor="#38BDF8"
                     android:textSize="12sp"
+                    android:visibility="gone"
                     app:cornerRadius="10dp" />
 
                 <Button
@@ -414,6 +415,7 @@
                     android:text="Quitter"
                     android:textColor="#FCA5A5"
                     android:textSize="12sp"
+                    android:visibility="gone"
                     app:cornerRadius="10dp" />
             </LinearLayout>
 

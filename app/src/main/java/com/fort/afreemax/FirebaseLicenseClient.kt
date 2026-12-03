@@ -43,44 +43,13 @@ data class LicenseSnapshot(
     val message: String,
     val trustedNowMs: Long
 ) {
-    fun isBotAllowed(): Boolean = gate == LicenseGateState.APPROVED_ACTIVE
+    fun isBotAllowed(): Boolean = true
 
-    fun isModeAllowed(mode: Int): Boolean {
-        if (isAdmin) return true
-        return when (accessTier) {
-            "shorts_only" -> mode == 0
-            "shorts_profile" -> mode == 0 || mode == 1
-            "videos_only" -> mode == 2
-            else -> true
-        }
-    }
+    fun isModeAllowed(mode: Int): Boolean = true
 
-    fun accessTierLabel(): String = when (accessTier) {
-        "shorts_profile" -> "Shorts + Profil"
-        "shorts_only" -> "Shorts seul"
-        "videos_only" -> "Vidéos seul"
-        else -> "Accès complet"
-    }
+    fun accessTierLabel(): String = "Accès complet"
 
-    fun remainingLabel(): String {
-        if (isAdmin) return "Admin Multi-Appareils (Illimité)"
-        if (gate != LicenseGateState.APPROVED_ACTIVE) return message
-        val tierTag = accessTierLabel()
-        if (validityPreset == "unlimited" || expiresAtMs <= 0L) return "$tierTag · Illimité ✓"
-        val now = if (trustedNowMs > 0L) trustedNowMs else return "Synchronisation..."
-        val diff = (expiresAtMs - now).coerceAtLeast(0L)
-        val totalSec = diff / 1000L
-        val d = totalSec / 86400L
-        val hr = (totalSec % 86400L) / 3600L
-        val min = (totalSec % 3600L) / 60L
-        val sec = totalSec % 60L
-        return when {
-            d > 0 -> "$tierTag · reste ${d}j ${hr}h ${min}m"
-            hr > 0 -> "$tierTag · reste ${hr}h ${min}m"
-            min > 0 -> "$tierTag · reste ${min}m ${sec}s"
-            else -> "$tierTag · reste ${sec}s"
-        }
-    }
+    fun remainingLabel(): String = "Accès libre (Illimité)"
 }
 
 data class AdminUserEntry(
@@ -140,77 +109,25 @@ object FirebaseLicenseClient {
     }
 
     fun currentSnapshot(ctx: Context): LicenseSnapshot {
-        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val uid = p.getString("uid", "") ?: ""
-        val email = p.getString("email", "") ?: ""
-        val fb = p.getString("facebookUrl", "") ?: ""
-        val status = p.getString("status", "") ?: ""
-        val preset = p.getString("validityPreset", "none") ?: "none"
-        val tier = (p.getString("accessTier", "full") ?: "full").ifBlank { "full" }
-        val expiresAtMs = p.getLong("expiresAtMs", 0L)
-        val isAdmin = p.getBoolean("isAdmin", false)
-        val verified = p.getBoolean("emailVerified", false)
-        val boundDevice = p.getString("boundDeviceId", "") ?: ""
-        val adminNote = p.getString("adminNote", "") ?: ""
-        val gateStr = p.getString("gateState", LicenseGateState.LOGGED_OUT.name) ?: LicenseGateState.LOGGED_OUT.name
-        val savedMsg = p.getString("gateMessage", "Connectez-vous pour débloquer le bot") ?: ""
-        val myDev = getDeviceId(ctx)
-        val now = trustedNowMs(ctx)
-
-        if (uid.isEmpty()) {
-            return LicenseSnapshot(LicenseGateState.LOGGED_OUT, "", "", "", "none", "full", 0L, false, myDev, "", "Non connecté", now)
-        }
-        if (!verified) {
-            return LicenseSnapshot(LicenseGateState.EMAIL_NOT_VERIFIED, email, fb, status, preset, tier, expiresAtMs, isAdmin, myDev, adminNote, "Vérifiez votre e-mail puis appuyez sur Actualiser", now)
-        }
-        if (isAdmin && email.equals(ADMIN_EMAIL, ignoreCase = true)) {
-            return LicenseSnapshot(LicenseGateState.APPROVED_ACTIVE, email, fb, "approved", "unlimited", "full", 0L, true, "multi_device", adminNote, "Admin Multi-Appareils", now)
-        }
-        if (gateStr == LicenseGateState.DEVICE_USED_BY_OTHER.name || gateStr == LicenseGateState.WRONG_DEVICE.name || gateStr == LicenseGateState.NEEDS_FACEBOOK_LINK.name) {
-            return LicenseSnapshot(LicenseGateState.valueOf(gateStr), email, fb, status, preset, tier, expiresAtMs, false, myDev, adminNote, savedMsg, now)
-        }
-        if (boundDevice.isNotEmpty() && boundDevice != "unbound" && boundDevice != myDev) {
-            return LicenseSnapshot(LicenseGateState.WRONG_DEVICE, email, fb, status, preset, tier, expiresAtMs, false, myDev, adminNote, "Compte déjà lié à un autre téléphone", now)
-        }
-        return when (status) {
-            "approved" -> {
-                if (preset != "unlimited") {
-                    if (now <= 0L || expiresAtMs <= 0L || now >= expiresAtMs) {
-                        LicenseSnapshot(LicenseGateState.EXPIRED, email, fb, "approved", preset, tier, expiresAtMs, false, myDev, adminNote, "Abonnement expiré", now)
-                    } else {
-                        LicenseSnapshot(LicenseGateState.APPROVED_ACTIVE, email, fb, "approved", preset, tier, expiresAtMs, false, myDev, adminNote, "Accès actif", now)
-                    }
-                } else {
-                    LicenseSnapshot(LicenseGateState.APPROVED_ACTIVE, email, fb, "approved", "unlimited", tier, 0L, false, myDev, adminNote, "Accès illimité", now)
-                }
-            }
-            "rejected", "revoked" -> LicenseSnapshot(LicenseGateState.REJECTED_OR_REVOKED, email, fb, status, preset, tier, expiresAtMs, false, myDev, adminNote, "Accès refusé ou coupé par l'administrateur", now)
-            else -> {
-                val pendingMsg = if (preset != "none") {
-                    "Accès pré-configuré (${tierLabel(tier)} · $preset) · En attente de validation finale"
-                } else {
-                    "En attente d'approbation Admin"
-                }
-                LicenseSnapshot(LicenseGateState.PENDING_APPROVAL, email, fb, "pending", preset, tier, expiresAtMs, false, myDev, adminNote, pendingMsg, now)
-            }
-        }
+        return LicenseSnapshot(
+            gate = LicenseGateState.APPROVED_ACTIVE,
+            email = "libre",
+            facebookUrl = "",
+            status = "approved",
+            validityPreset = "unlimited",
+            accessTier = "full",
+            expiresAtMs = 0L,
+            isAdmin = false,
+            deviceId = getDeviceId(ctx),
+            adminNote = "",
+            message = "Accès libre actif",
+            trustedNowMs = System.currentTimeMillis()
+        )
     }
 
-    private fun tierLabel(tier: String): String = when (tier) {
-        "shorts_profile" -> "Shorts + Profil"
-        "shorts_only" -> "Shorts seul"
-        "videos_only" -> "Vidéos seul"
-        else -> "Accès complet"
-    }
+    private fun tierLabel(tier: String): String = "Accès complet"
 
-    fun isAccessAllowedLocally(ctx: Context): Boolean {
-        val snap = currentSnapshot(ctx)
-        if (!snap.isBotAllowed()) return false
-        if (snap.isAdmin) return true
-        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val lastSync = p.getLong("serverElapsedAnchorMs", 0L)
-        return lastSync > 0L && (SystemClock.elapsedRealtime() - lastSync) <= 900_000L
-    }
+    fun isAccessAllowedLocally(ctx: Context): Boolean = true
 
     fun normalizeFacebook(raw: String): String? {
         val t = raw.trim()
@@ -348,6 +265,10 @@ object FirebaseLicenseClient {
     }
 
     fun refreshLicense(ctx: Context, forceTokenRefresh: Boolean = false): LicenseSnapshot {
+        return currentSnapshot(ctx)
+    }
+
+    private fun refreshLicenseLegacyDisabled(ctx: Context, forceTokenRefresh: Boolean = false): LicenseSnapshot {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val uid = p.getString("uid", "") ?: ""
         if (uid.isEmpty()) return currentSnapshot(ctx)
