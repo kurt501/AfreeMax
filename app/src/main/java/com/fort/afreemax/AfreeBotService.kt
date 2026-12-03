@@ -109,6 +109,7 @@ class AfreeBotService : AccessibilityService() {
     private var lastAuthorVisualFp: IntArray? = null
     private var profileOpenTapRetried = false
     private var lastScreenshotAtMs = 0L
+    private var minScreenshotIntervalMs = 130L
     private var launchGraceUntilMs = 0L
     private var outsideAfreeCount = 0
     private var lastLicenseCheckMs = 0L
@@ -123,7 +124,7 @@ class AfreeBotService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         val dp = DeviceProfile.detect(this)
-        BotTelemetry.log("AfreeMax v1.9.4 Turbo + Admin + Anti-403 · ${dp.summaryLabel()}")
+        BotTelemetry.log("AfreeMax v1.9.6 Turbo Anti-Délike · ${dp.summaryLabel()}")
         showFloatingOverlay()
     }
 
@@ -509,7 +510,7 @@ class AfreeBotService : AccessibilityService() {
     private fun captureAiAnalysis(
         cfg: BotConfig,
         dp: DeviceProfile,
-        retryOnThrottle: Boolean = true,
+        throttleRetriesLeft: Int = 3,
         hintCheck: Triple<Float, Float, Pair<Int, Int>>? = null,
         onReady: (AiScreenAnalysis?) -> Unit
     ) {
@@ -518,10 +519,10 @@ class AfreeBotService : AccessibilityService() {
             return
         }
         val elapsed = System.currentTimeMillis() - lastScreenshotAtMs
-        if (elapsed in 0..95L) {
+        if (elapsed in 0 until minScreenshotIntervalMs) {
             handler.postDelayed({
-                if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, retryOnThrottle, hintCheck, onReady)
-            }, 100L - elapsed)
+                if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, throttleRetriesLeft, hintCheck, onReady)
+            }, minScreenshotIntervalMs - elapsed)
             return
         }
         val cropRect = Rect(activeWindowRect)
@@ -588,10 +589,12 @@ class AfreeBotService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retryOnThrottle) {
+                        if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && throttleRetriesLeft > 0) {
+                            minScreenshotIntervalMs = (minScreenshotIntervalMs + 110L).coerceAtMost(520L)
+                            val waitMs = minScreenshotIntervalMs.coerceAtLeast(240L)
                             handler.postDelayed({
-                                if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, false, hintCheck, onReady)
-                            }, 160L)
+                                if (BotTelemetry.botRunning) captureAiAnalysis(cfg, dp, throttleRetriesLeft - 1, hintCheck, onReady)
+                            }, waitMs)
                         } else {
                             if (errorCode != ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
                                 screenshotSecureBlocked = true
@@ -865,9 +868,11 @@ class AfreeBotService : AccessibilityService() {
         attempt: Int,
         stabilityCheckPending: Boolean = false,
         requireStabilityCheck: Boolean = false,
+        recheckDone: Boolean = false,
+        throttleRetries: Int = 0,
         onDone: (likedNow: Boolean) -> Unit
     ) {
-        val maxVerifyAttempts = 4
+        val maxVerifyAttempts = 3
         if (abortIfOutsideAfree(cfg)) return
         val curRoot = currentAfreeRoot(cfg)
         val quickPopupOk = findDialogOkByAccessibility(curRoot, dp.widthPx, dp.heightPx, dp)
@@ -892,7 +897,7 @@ class AfreeBotService : AccessibilityService() {
                 BotTelemetry.statusText = "$labelPrefix : vérif maintien..."
                 updateOverlayUi()
                 handler.postDelayed({
-                    confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetX, targetY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, true, requireStabilityCheck, onDone)
+                    confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetX, targetY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, true, requireStabilityCheck, false, 0, onDone)
                 }, verifyWait)
             } else {
                 popupErrorTimestampsMs.clear()
@@ -908,9 +913,9 @@ class AfreeBotService : AccessibilityService() {
             return
         }
 
-        // Voie ultra-rapide (<= 1.5s comme Afreeprov2) : au 1er essai, vérifier uniquement la zone cœur sans relancer toute l'analyse plein écran
+        // Voie rapide sécurisée : vérifier les pixels orange sans jamais re-cliquer à l'aveugle si l'UI tarde ou si la capture a été bridée
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !screenshotSecureBlocked && attempt == 1 && !requireStabilityCheck) {
-            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX + 6, radiusY + 6) { isOrange, _ ->
+            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX + 10, radiusY + 10) { isOrange, _, captured ->
                 if (abortIfOutsideAfree(cfg)) return@checkHeartOrWhiteHeader
                 val rNow = currentAfreeRoot(cfg)
                 val popupOk = findDialogOkByAccessibility(rNow, dp.widthPx, dp.heightPx, dp)
@@ -920,23 +925,34 @@ class AfreeBotService : AccessibilityService() {
                 }
                 if (isOrange || isLikeNodeAlreadySelected(rNow, likeX.toInt(), likeY.toInt(), nearTolPx)) {
                     finishConfirmed(likeX, likeY)
-                } else {
+                } else if (!captured && !screenshotSecureBlocked && throttleRetries < 2) {
+                    handler.postDelayed({
+                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, false, requireStabilityCheck, recheckDone, throttleRetries + 1, onDone)
+                    }, 300L)
+                } else if (!recheckDone) {
+                    // Attendre une 2e lecture silencieuse (+280 ms) SANS appuyer : évite de déliker si le cœur finit de devenir orange
+                    handler.postDelayed({
+                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, false, requireStabilityCheck, true, 0, onDone)
+                    }, 280L)
+                } else if (captured || screenshotSecureBlocked) {
                     val nextAttempt = attempt + 1
-                    BotTelemetry.log("$labelPrefix : cœur non validé → essai $nextAttempt/$maxVerifyAttempts")
+                    BotTelemetry.log("$labelPrefix : cœur encore blanc → essai $nextAttempt/$maxVerifyAttempts")
                     BotTelemetry.statusText = "$labelPrefix : essai $nextAttempt/$maxVerifyAttempts..."
                     updateOverlayUi()
                     performAiTap(likeX, likeY, 4f, 4f) {
                         handler.postDelayed({
-                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, requireStabilityCheck, onDone)
-                        }, verifyWait)
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, requireStabilityCheck, false, 0, onDone)
+                        }, verifyWait + 120L)
                     }
+                } else {
+                    onDone(false)
                 }
             }
             return
         }
 
-        if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val hint = Triple(likeX, likeY, Pair(radiusX + 10, radiusY + 10))
+        if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !screenshotSecureBlocked) {
+            val hint = Triple(likeX, likeY, Pair(radiusX + 12, radiusY + 12))
             captureAiAnalysis(cfg, dp, hintCheck = hint) { freshAi ->
                 if (abortIfOutsideAfree(cfg)) return@captureAiAnalysis
                 val freshRoot = currentAfreeRoot(cfg) ?: curRoot
@@ -956,6 +972,12 @@ class AfreeBotService : AccessibilityService() {
                     onDone(false)
                     return@captureAiAnalysis
                 }
+                if (freshAi == null && !screenshotSecureBlocked && throttleRetries < 2) {
+                    handler.postDelayed({
+                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, stabilityCheckPending, requireStabilityCheck, recheckDone, throttleRetries + 1, onDone)
+                    }, 320L)
+                    return@captureAiAnalysis
+                }
                 val aiHeart = if (expectVideoPlayer) freshAi?.videoHeartPos else freshAi?.shortHeartPos
                 val aiOrange = if (expectVideoPlayer) (freshAi?.videoHeartOrange == true) else (freshAi?.shortHeartOrange == true)
                 val safeAiHeart = if (aiHeart != null &&
@@ -963,19 +985,24 @@ class AfreeBotService : AccessibilityService() {
                     abs(aiHeart.second - likeY) <= dp.heightPx * 0.10f
                 ) aiHeart else null
                 val targetPos = safeAiHeart ?: Pair(likeX, likeY)
-                val confirmedOrange = aiOrange || (freshAi?.hintOrange == true)
+                val confirmedOrange = aiOrange || (freshAi?.hintOrange == true) ||
+                    isLikeNodeAlreadySelected(freshRoot, targetPos.first.toInt(), targetPos.second.toInt(), nearTolPx)
                 if (confirmedOrange) {
                     finishConfirmed(targetPos.first, targetPos.second)
-                } else if (attempt < maxVerifyAttempts) {
+                } else if (!recheckDone) {
+                    handler.postDelayed({
+                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetPos.first, targetPos.second, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, stabilityCheckPending, requireStabilityCheck, true, 0, onDone)
+                    }, 280L)
+                } else if (attempt < maxVerifyAttempts && (freshAi != null || screenshotSecureBlocked)) {
                     val nextAttempt = attempt + 1
-                    val reason = if (stabilityCheckPending) "délike auto détecté" else "IA ne voit pas encore le orange"
+                    val reason = if (stabilityCheckPending) "délike auto détecté" else "cœur encore blanc"
                     BotTelemetry.log("$labelPrefix : $reason → essai $nextAttempt/$maxVerifyAttempts")
                     BotTelemetry.statusText = "$labelPrefix : essai $nextAttempt/$maxVerifyAttempts..."
                     updateOverlayUi()
                     performAiTap(targetPos.first, targetPos.second, 5f, 5f) {
                         handler.postDelayed({
-                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetPos.first, targetPos.second, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, requireStabilityCheck, onDone)
-                        }, verifyWait)
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, targetPos.first, targetPos.second, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, requireStabilityCheck, false, 0, onDone)
+                        }, verifyWait + 120L)
                     }
                 } else {
                     BotTelemetry.log("$labelPrefix : non confirmé après $maxVerifyAttempts essais")
@@ -984,26 +1011,35 @@ class AfreeBotService : AccessibilityService() {
                     onDone(false)
                 }
             }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX, radiusY) { isOrange, _ ->
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !screenshotSecureBlocked) {
+            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX + 6, radiusY + 6) { isOrange, _, captured ->
                 if (abortIfOutsideAfree(cfg)) return@checkHeartOrWhiteHeader
-                val popupOk = findDialogOkByAccessibility(currentAfreeRoot(cfg), dp.widthPx, dp.heightPx, dp)
+                val rNow = currentAfreeRoot(cfg)
+                val popupOk = findDialogOkByAccessibility(rNow, dp.widthPx, dp.heightPx, dp)
                 if (popupOk != null) {
                     handleErrorPopupOk(popupOk) { onDone(false) }
                     return@checkHeartOrWhiteHeader
                 }
-                if (isOrange) {
+                if (isOrange || isLikeNodeAlreadySelected(rNow, likeX.toInt(), likeY.toInt(), nearTolPx)) {
                     finishConfirmed(likeX, likeY)
-                } else if (attempt < maxVerifyAttempts) {
+                } else if (!captured && !screenshotSecureBlocked && throttleRetries < 2) {
+                    handler.postDelayed({
+                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, stabilityCheckPending, requireStabilityCheck, recheckDone, throttleRetries + 1, onDone)
+                    }, 300L)
+                } else if (!recheckDone) {
+                    handler.postDelayed({
+                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, attempt, stabilityCheckPending, requireStabilityCheck, true, 0, onDone)
+                    }, 280L)
+                } else if (attempt < maxVerifyAttempts && (captured || screenshotSecureBlocked)) {
                     val nextAttempt = attempt + 1
-                    val reason = if (stabilityCheckPending) "délike auto détecté" else "cœur non validé"
+                    val reason = if (stabilityCheckPending) "délike auto détecté" else "cœur encore blanc"
                     BotTelemetry.log("$labelPrefix : $reason → essai $nextAttempt/$maxVerifyAttempts")
                     BotTelemetry.statusText = "$labelPrefix : essai $nextAttempt/$maxVerifyAttempts..."
                     updateOverlayUi()
                     performAiTap(likeX, likeY, 5f, 5f) {
                         handler.postDelayed({
-                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, requireStabilityCheck, onDone)
-                        }, verifyWait)
+                            confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, nextAttempt, false, requireStabilityCheck, false, 0, onDone)
+                        }, verifyWait + 120L)
                     }
                 } else {
                     BotTelemetry.log("$labelPrefix : non confirmé après $maxVerifyAttempts essais")
@@ -1033,16 +1069,17 @@ class AfreeBotService : AccessibilityService() {
         preCheckedOrange: Boolean?,
         labelPrefix: String,
         requireStabilityCheck: Boolean = false,
+        preCheckRetries: Int = 0,
         onAlreadyLiked: () -> Unit,
         onDone: (likedNow: Boolean) -> Unit
     ) {
-        val verifyWait = cfg.postLikeDelayMs.coerceIn(140L, 1500L)
+        val verifyWait = cfg.postLikeDelayMs.coerceIn(180L, 1500L)
 
         val doFirstTap = {
             if (!abortIfOutsideAfree(cfg)) {
                 performAiTap(likeX, likeY, 5f, 5f) {
                     handler.postDelayed({
-                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, 1, false, requireStabilityCheck, onDone)
+                        confirmLikeAttempt(cfg, dp, expectVideoPlayer, likeX, likeY, radiusX, radiusY, nearTolPx, labelPrefix, verifyWait, 1, false, requireStabilityCheck, false, 0, onDone)
                     }, verifyWait)
                 }
             }
@@ -1068,16 +1105,30 @@ class AfreeBotService : AccessibilityService() {
             return
         }
 
-        if (cfg.skipAlreadyLiked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX, radiusY) { isOrange, _ ->
+        if (cfg.skipAlreadyLiked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !screenshotSecureBlocked) {
+            checkHeartOrWhiteHeader(likeX.toInt(), likeY.toInt(), 1, 1, radiusX + 6, radiusY + 6) { isOrange, _, captured ->
                 if (abortIfOutsideAfree(cfg)) return@checkHeartOrWhiteHeader
                 if (isOrange) {
                     BotTelemetry.skippedAlreadyLiked.incrementAndGet()
                     BotTelemetry.statusText = "$labelPrefix : déjà liké"
                     updateOverlayUi()
                     onAlreadyLiked()
-                } else {
+                } else if (!captured && !screenshotSecureBlocked && preCheckRetries < 2) {
+                    handler.postDelayed({
+                        likeWithVerification(
+                            cfg, dp, expectVideoPlayer, currentAfreeRoot(cfg) ?: root,
+                            likeX, likeY, radiusX, radiusY, nearTolPx, preCheckedOrange,
+                            labelPrefix, requireStabilityCheck, preCheckRetries + 1,
+                            onAlreadyLiked, onDone
+                        )
+                    }, 320L)
+                } else if (captured || screenshotSecureBlocked) {
                     doFirstTap()
+                } else {
+                    // Capture toujours bridée par la ROM → ne pas cliquer à l'aveugle (risque de déliker)
+                    BotTelemetry.statusText = "$labelPrefix : attente capture → suivant"
+                    updateOverlayUi()
+                    onAlreadyLiked()
                 }
             }
         } else {
@@ -1130,7 +1181,15 @@ class AfreeBotService : AccessibilityService() {
 
         val accHeartPos = findShortHeartByAccessibility(root, w, h, dp)
         val visualHeartPos = ai?.shortHeartPos
-        val validatedHeartPos = accHeartPos ?: visualHeartPos
+        val validatedHeartPos = when {
+            visualHeartPos != null && accHeartPos != null -> {
+                val closeToVisual = abs(accHeartPos.first - visualHeartPos.first) <= w * 0.09f &&
+                    abs(accHeartPos.second - visualHeartPos.second) <= h * 0.10f
+                if (closeToVisual) visualHeartPos else accHeartPos
+            }
+            visualHeartPos != null -> visualHeartPos
+            else -> accHeartPos
+        }
 
         // En mode IA Vision autonome, attendre que l'IA localise vraiment le cœur au lieu de cliquer à l'aveugle
         if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && ai != null && validatedHeartPos == null) {
@@ -1147,7 +1206,12 @@ class AfreeBotService : AccessibilityService() {
         val heartPos = validatedHeartPos ?: Pair(w * cfg.likeXPercent / 100f, h * cfg.likeYPercent / 100f)
         val likeX = heartPos.first
         val likeY = heartPos.second
-        val preOrange = if (ai?.shortHeartPos != null && validatedHeartPos == ai.shortHeartPos) ai.shortHeartOrange else null
+        // Ne jamais jeter ai.shortHeartOrange : si l'IA a déjà vu le cœur orange sur cette frame, on saute immédiatement
+        val preOrange: Boolean? = when {
+            ai?.shortHeartOrange == true -> true
+            ai != null && visualHeartPos != null && !ai.shortHeartOrange && validatedHeartPos == visualHeartPos -> false
+            else -> null
+        }
 
         val finishShortAndNext = {
             if (!abortIfOutsideAfree(cfg)) {
@@ -1410,6 +1474,7 @@ class AfreeBotService : AccessibilityService() {
         hy: Float,
         holdRound: Int,
         recoverAttempts: Int,
+        throttleRetries: Int = 0,
         onFinished: (stayedOrange: Boolean) -> Unit
     ) {
         if (abortIfOutsideAfree(cfg)) return
@@ -1437,18 +1502,18 @@ class AfreeBotService : AccessibilityService() {
                 if (stillOrange) {
                     BotTelemetry.log("Short profil maintenu ✓ → retour grille")
                     onFinished(true)
-                } else if (recoverAttempts < 3) {
+                } else if (recoverAttempts < 2) {
                     val nextRec = recoverAttempts + 1
-                    BotTelemetry.log("Short profil déliké → re-like $nextRec/3")
-                    BotTelemetry.statusText = "Re-like Short profil ($nextRec/3)..."
+                    BotTelemetry.log("Short profil déliké → re-like $nextRec/2")
+                    BotTelemetry.statusText = "Re-like Short profil ($nextRec/2)..."
                     updateOverlayUi()
                     performAiTap(tapX, tapY, 4f, 4f) {
                         handler.postDelayed({
-                            verifyProfileLikeHoldAndExit(cfg, dp, tapX, tapY, 1, nextRec, onFinished)
-                        }, 540L)
+                            verifyProfileLikeHoldAndExit(cfg, dp, tapX, tapY, 1, nextRec, 0, onFinished)
+                        }, 560L)
                     }
                 } else {
-                    BotTelemetry.log("Short profil instable après 3 reprises → retour")
+                    BotTelemetry.log("Short profil instable après 2 reprises → retour")
                     onFinished(false)
                 }
             }
@@ -1461,6 +1526,12 @@ class AfreeBotService : AccessibilityService() {
                 val freshRoot = currentAfreeRoot(cfg) ?: curRoot
                 if (freshAi?.screen == AiScreenType.PROFILE_WALL || isProfileWallVisible(freshRoot)) {
                     onFinished(true)
+                    return@captureAiAnalysis
+                }
+                if (freshAi == null && !screenshotSecureBlocked && throttleRetries < 2) {
+                    handler.postDelayed({
+                        verifyProfileLikeHoldAndExit(cfg, dp, hx, hy, holdRound, recoverAttempts, throttleRetries + 1, onFinished)
+                    }, 320L)
                     return@captureAiAnalysis
                 }
                 val aiHeart = freshAi?.shortHeartPos
@@ -1476,8 +1547,14 @@ class AfreeBotService : AccessibilityService() {
                 handleCheckResult(stillOrange, tx, ty)
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !screenshotSecureBlocked) {
-            checkHeartOrWhiteHeader(hx.toInt(), hy.toInt(), 1, 1, rX, rY) { isOrange, _ ->
+            checkHeartOrWhiteHeader(hx.toInt(), hy.toInt(), 1, 1, rX, rY) { isOrange, _, captured ->
                 if (abortIfOutsideAfree(cfg)) return@checkHeartOrWhiteHeader
+                if (!captured && !screenshotSecureBlocked && throttleRetries < 2) {
+                    handler.postDelayed({
+                        verifyProfileLikeHoldAndExit(cfg, dp, hx, hy, holdRound, recoverAttempts, throttleRetries + 1, onFinished)
+                    }, 320L)
+                    return@checkHeartOrWhiteHeader
+                }
                 val stillOrange = isOrange ||
                     isLikeNodeAlreadySelected(currentAfreeRoot(cfg), hx.toInt(), hy.toInt(), dp.nodeNearTolerancePx)
                 handleCheckResult(stillOrange, hx, hy)
@@ -1537,7 +1614,16 @@ class AfreeBotService : AccessibilityService() {
 
         // Laisser l'IA verrouiller exactement le cœur du Short profil (position plus basse sans barre du bas)
         val accHeartPos = findShortHeartByAccessibility(root, w, h, dp, maxYRatio = 0.77f)
-        val validatedHeartPos = accHeartPos ?: ai?.shortHeartPos
+        val visualHeartPos = ai?.shortHeartPos
+        val validatedHeartPos = when {
+            visualHeartPos != null && accHeartPos != null -> {
+                val closeToVisual = abs(accHeartPos.first - visualHeartPos.first) <= w * 0.09f &&
+                    abs(accHeartPos.second - visualHeartPos.second) <= h * 0.10f
+                if (closeToVisual) visualHeartPos else accHeartPos
+            }
+            visualHeartPos != null -> visualHeartPos
+            else -> accHeartPos
+        }
 
         if (isFirstProfileClick && (ai?.screen == AiScreenType.VIDEO_PLAYER || isVideoPlayerVisible(root, h)) && validatedHeartPos == null) {
             BotTelemetry.log("1er clic profil : lecteur vidéo non-Short → retour direct aux Shorts")
@@ -1570,7 +1656,11 @@ class AfreeBotService : AccessibilityService() {
 
         val fallbackProfileLikeY = (h * (cfg.likeYPercent + 6).coerceAtMost(76) / 100f)
         val heartPos = validatedHeartPos ?: Pair(w * cfg.likeXPercent / 100f, fallbackProfileLikeY)
-        val preOrange = if (ai?.shortHeartPos != null && validatedHeartPos == ai.shortHeartPos) ai.shortHeartOrange else null
+        val preOrange: Boolean? = when {
+            ai?.shortHeartOrange == true -> true
+            ai != null && visualHeartPos != null && !ai.shortHeartOrange && validatedHeartPos == visualHeartPos -> false
+            else -> null
+        }
 
         val afterProfileShort = {
             if (!abortIfOutsideAfree(cfg)) {
@@ -2622,18 +2712,18 @@ class AfreeBotService : AccessibilityService() {
         screenH: Int,
         radiusX: Int = 24,
         radiusY: Int = 26,
-        retryOnThrottle: Boolean = true,
-        callback: (isOrange: Boolean, isWhiteHeader: Boolean) -> Unit
+        throttleRetriesLeft: Int = 3,
+        callback: (isOrange: Boolean, isWhiteHeader: Boolean, captured: Boolean) -> Unit
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            callback(false, false)
+            callback(false, false, false)
             return
         }
         val elapsed = System.currentTimeMillis() - lastScreenshotAtMs
-        if (elapsed in 0..95L) {
+        if (elapsed in 0 until minScreenshotIntervalMs) {
             handler.postDelayed({
-                checkHeartOrWhiteHeader(cx, cy, screenW, screenH, radiusX, radiusY, retryOnThrottle, callback)
-            }, 100L - elapsed)
+                checkHeartOrWhiteHeader(cx, cy, screenW, screenH, radiusX, radiusY, throttleRetriesLeft, callback)
+            }, minScreenshotIntervalMs - elapsed)
             return
         }
         val offX = if (activeWindowRect.width() > 0) activeWindowRect.left else 0
@@ -2647,6 +2737,7 @@ class AfreeBotService : AccessibilityService() {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         var isOrange = false
                         var isWhiteHeader = false
+                        var capturedOk = false
                         var softBmp: Bitmap? = null
                         try {
                             val hw = Bitmap.wrapHardwareBuffer(screenshot.hardwareBuffer, screenshot.colorSpace)
@@ -2655,6 +2746,8 @@ class AfreeBotService : AccessibilityService() {
                                 hw.recycle()
                             }
                             if (softBmp != null) {
+                                capturedOk = true
+                                screenshotSecureBlocked = false
                                 if (screenW > 10 && screenH > 10) {
                                     val p1 = softBmp.getPixel((offX + (screenW * 0.20f).toInt()).coerceIn(0, softBmp.width - 1), (offY + (screenH * 0.14f).toInt()).coerceIn(0, softBmp.height - 1))
                                     val p2 = softBmp.getPixel((offX + (screenW * 0.80f).toInt()).coerceIn(0, softBmp.width - 1), (offY + (screenH * 0.14f).toInt()).coerceIn(0, softBmp.height - 1))
@@ -2696,22 +2789,27 @@ class AfreeBotService : AccessibilityService() {
                             }
                             softBmp?.recycle()
                         }
-                        handler.post { callback(isOrange, isWhiteHeader) }
+                        handler.post { callback(isOrange, isWhiteHeader, capturedOk) }
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && retryOnThrottle) {
+                        if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && throttleRetriesLeft > 0) {
+                            minScreenshotIntervalMs = (minScreenshotIntervalMs + 110L).coerceAtMost(520L)
+                            val waitMs = minScreenshotIntervalMs.coerceAtLeast(240L)
                             handler.postDelayed({
-                                checkHeartOrWhiteHeader(cx, cy, screenW, screenH, radiusX, radiusY, false, callback)
-                            }, 160L)
+                                checkHeartOrWhiteHeader(cx, cy, screenW, screenH, radiusX, radiusY, throttleRetriesLeft - 1, callback)
+                            }, waitMs)
                         } else {
-                            handler.post { callback(false, false) }
+                            if (errorCode != ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                                screenshotSecureBlocked = true
+                            }
+                            handler.post { callback(false, false, false) }
                         }
                     }
                 }
             )
         } catch (_: Exception) {
-            callback(false, false)
+            callback(false, false, false)
         }
     }
 

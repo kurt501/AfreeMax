@@ -246,8 +246,8 @@ data class DeviceProfile(
                 maxWaitMs = maxWait,
                 postLikeDelayMs = postLike,
                 playerLoadDelayMs = playerLoad,
-                shortRadiusX = (9f * density).roundToInt().coerceIn(8, 42),
-                shortRadiusY = (10f * density).roundToInt().coerceIn(8, 46),
+                shortRadiusX = (15f * density).roundToInt().coerceIn(12, 64),
+                shortRadiusY = (18f * density).roundToInt().coerceIn(12, 72),
                 videoRadiusX = (21f * density).roundToInt().coerceIn(16, 84),
                 videoRadiusY = (19f * density).roundToInt().coerceIn(14, 78),
                 nodeNearTolerancePx = (32f * density).roundToInt().coerceIn(22, 130)

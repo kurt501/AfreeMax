@@ -987,7 +987,7 @@ class MainActivity : AppCompatActivity() {
         screenGate.visibility = View.GONE
         screenAdmin.visibility = View.GONE
         screenDashboard.visibility = View.VISIBLE
-        tvDashAccountInfo.text = "v1.9.5 · Accès libre (IA Vision)"
+        tvDashAccountInfo.text = "v1.9.6 · Accès libre (IA Vision)"
 
         rbModeShortsFast.isEnabled = true
         rbModeShortsFast.alpha = 1f

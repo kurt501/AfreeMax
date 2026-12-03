@@ -372,7 +372,7 @@
                         android:layout_marginTop="2dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="v1.9.5 · Accès libre (IA Vision)"
+                        android:text="v1.9.6 · Accès libre (IA Vision)"
                         android:textColor="#94A3B8"
                         android:textSize="12sp" />
                 </LinearLayout>

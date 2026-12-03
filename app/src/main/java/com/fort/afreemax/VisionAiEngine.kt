@@ -219,7 +219,7 @@ object VisionAiEngine {
         val heartRect = pickHeartFromRailStack(railClusters, h, allowLowerProfile = !hasBottomNav)
         val shortHeartPos = heartRect?.let { Pair(it.centerX().toFloat().coerceIn(w * 0.90f, w * 0.97f), it.centerY().toFloat()) }
         val shortHeartOrange = if (shortHeartPos != null) {
-            checkOrangeAt(bmp, shortHeartPos.first.toInt(), shortHeartPos.second.toInt(), dp.shortRadiusX + 6, dp.shortRadiusY + 6, minHits = minOrangeHits)
+            checkOrangeAt(bmp, shortHeartPos.first.toInt(), shortHeartPos.second.toInt(), dp.shortRadiusX + 6, dp.shortRadiusY + 8, minHits = minOrangeHits)
         } else {
             false
         }
@@ -634,7 +634,7 @@ object VisionAiEngine {
     ): List<Rect> {
         val sx = (w * 0.890f).toInt().coerceIn(0, bmp.width - 1)
         val ex = (w * 0.975f).toInt().coerceIn(sx, bmp.width - 1)
-        val step = (2f * dp.density).toInt().coerceIn(2, 5)
+        val step = (2f * dp.density).toInt().coerceIn(2, 4)
         val rowData = ArrayList<Pair<Int, Int>>() // y, centroidX
         var y = yStart.coerceIn(0, bmp.height - 1)
         val limitY = yEnd.coerceIn(y, bmp.height - 1)
@@ -657,7 +657,7 @@ object VisionAiEngine {
         if (rowData.isEmpty()) return emptyList()
 
         val maxGap = (12f * dp.density).toInt().coerceAtLeast(if (dp.isFloatingWindow) 8 else 22)
-        val minSpan = (8f * dp.density).toInt().coerceIn(if (dp.isFloatingWindow) 6 else 14, 18)
+        val minSpan = (5f * dp.density).toInt().coerceIn(if (dp.isFloatingWindow) 4 else 8, 14)
         val maxSpan = (55f * dp.density).toInt().coerceAtLeast(if (dp.isFloatingWindow) 48 else 110)
         val clusters = ArrayList<Rect>()
         var cStart = rowData[0].first
