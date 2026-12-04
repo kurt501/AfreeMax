@@ -105,7 +105,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvAiVision: TextView
     private lateinit var tvBotState: TextView
     private lateinit var tvLikesCount: TextView
+    private lateinit var tvLikesLabel: TextView
     private lateinit var tvSkippedCount: TextView
+    private lateinit var tvSkippedLabel: TextView
     private lateinit var tvVideosCount: TextView
     private lateinit var tvBlockedCount: TextView
     private lateinit var tvActiveTime: TextView
@@ -119,6 +121,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rbModeShortsFast: RadioButton
     private lateinit var rbModeShortsProfile: RadioButton
     private lateinit var rbModeVideos: RadioButton
+    private lateinit var rbModeFollowOnly: RadioButton
 
     private lateinit var swBlockMedia: SwitchMaterial
     private lateinit var swSkipAlreadyLiked: SwitchMaterial
@@ -198,7 +201,9 @@ class MainActivity : AppCompatActivity() {
         tvAiVision = findViewById(R.id.tvAiVision)
         tvBotState = findViewById(R.id.tvBotState)
         tvLikesCount = findViewById(R.id.tvLikesCount)
+        tvLikesLabel = findViewById(R.id.tvLikesLabel)
         tvSkippedCount = findViewById(R.id.tvSkippedCount)
+        tvSkippedLabel = findViewById(R.id.tvSkippedLabel)
         tvVideosCount = findViewById(R.id.tvVideosCount)
         tvBlockedCount = findViewById(R.id.tvBlockedCount)
         tvActiveTime = findViewById(R.id.tvActiveTime)
@@ -212,6 +217,7 @@ class MainActivity : AppCompatActivity() {
         rbModeShortsFast = findViewById(R.id.rbModeShortsFast)
         rbModeShortsProfile = findViewById(R.id.rbModeShortsProfile)
         rbModeVideos = findViewById(R.id.rbModeVideos)
+        rbModeFollowOnly = findViewById(R.id.rbModeFollowOnly)
 
         swBlockMedia = findViewById(R.id.swBlockMedia)
         swSkipAlreadyLiked = findViewById(R.id.swSkipAlreadyLiked)
@@ -331,6 +337,7 @@ class MainActivity : AppCompatActivity() {
         when (cfg.botMode) {
             1 -> rbModeShortsProfile.isChecked = true
             2 -> rbModeVideos.isChecked = true
+            3 -> rbModeFollowOnly.isChecked = true
             else -> rbModeShortsFast.isChecked = true
         }
         swBlockMedia.isChecked = cfg.blockMediaWithVpn
@@ -365,12 +372,13 @@ class MainActivity : AppCompatActivity() {
         val rawMode = when (rgMode.checkedRadioButtonId) {
             R.id.rbModeShortsProfile -> 1
             R.id.rbModeVideos -> 2
+            R.id.rbModeFollowOnly -> 3
             else -> 0
         }
         val mode = if (snap.isModeAllowed(rawMode)) {
             rawMode
         } else {
-            (0..2).firstOrNull { snap.isModeAllowed(it) } ?: 0
+            (0..3).firstOrNull { snap.isModeAllowed(it) } ?: 0
         }
         val minW = (etMinWaitMs.text.toString().toLongOrNull() ?: prev.minWaitMs).coerceIn(40L, 2600L)
         val maxW = (etMaxWaitMs.text.toString().toLongOrNull() ?: prev.maxWaitMs).coerceIn(minW.coerceAtLeast(60L), 2700L)
@@ -987,7 +995,7 @@ class MainActivity : AppCompatActivity() {
         screenGate.visibility = View.GONE
         screenAdmin.visibility = View.GONE
         screenDashboard.visibility = View.VISIBLE
-        tvDashAccountInfo.text = "v1.9.6 · Accès libre (IA Vision)"
+        tvDashAccountInfo.text = "v1.9.7 · Accès libre (IA Vision)"
 
         rbModeShortsFast.isEnabled = true
         rbModeShortsFast.alpha = 1f
@@ -995,6 +1003,8 @@ class MainActivity : AppCompatActivity() {
         rbModeShortsProfile.alpha = 1f
         rbModeVideos.isEnabled = true
         rbModeVideos.alpha = 1f
+        rbModeFollowOnly.isEnabled = true
+        rbModeFollowOnly.alpha = 1f
         btnStartBot.isEnabled = true
         btnStartBot.alpha = 1f
         btnToggleVpn.isEnabled = true
@@ -1162,7 +1172,10 @@ class MainActivity : AppCompatActivity() {
             else -> "DÉMARRER LA TÂCHE AFREE"
         }
 
-        tvLikesCount.text = BotTelemetry.likesCount.get().toString()
+        val isFollowOnly = cfg.botMode == 3
+        tvLikesLabel.text = if (isFollowOnly) "Follows" else "Likés"
+        tvSkippedLabel.text = if (isFollowOnly) "Déjà suivis" else "Déjà likés"
+        tvLikesCount.text = if (isFollowOnly) BotTelemetry.followsCount.get().toString() else BotTelemetry.likesCount.get().toString()
         tvSkippedCount.text = BotTelemetry.skippedAlreadyLiked.get().toString()
         tvVideosCount.text = BotTelemetry.profilesVisited.get().toString()
         tvBlockedCount.text = BotTelemetry.blockedDnsCount.get().toString()

@@ -40,6 +40,12 @@ class AfreeBotService : AccessibilityService() {
         VIDEO_PLAYER
     }
 
+    private enum class FollowButtonState {
+        CAN_FOLLOW,
+        ALREADY_FOLLOWING,
+        UNKNOWN
+    }
+
     private data class AfreeWindowTarget(
         val root: AccessibilityNodeInfo?,
         val bounds: Rect,
@@ -119,12 +125,14 @@ class AfreeBotService : AccessibilityService() {
     private var skipProfileOpenForCurrentShort = false
     private var abortVideoToFeedPending = false
     private var abortVideoBackAttempts = 0
+    private var activeBotMode = 1
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         val dp = DeviceProfile.detect(this)
-        BotTelemetry.log("AfreeMax v1.9.6 Turbo Anti-Délike · ${dp.summaryLabel()}")
+        activeBotMode = BotConfig.load(this).botMode
+        BotTelemetry.log("AfreeMax v1.9.7 Turbo + Bot Follow · ${dp.summaryLabel()}")
         showFloatingOverlay()
     }
 
@@ -427,10 +435,12 @@ class AfreeBotService : AccessibilityService() {
         abortVideoBackAttempts = 0
         launchGraceUntilMs = System.currentTimeMillis() + 20000L
         currentStep = Step.WAIT_AFREE_LOAD
+        activeBotMode = cfg.botMode
 
         val modeName = when (cfg.botMode) {
             1 -> "Shorts + Profil"
             2 -> "Onglet Vidéos"
+            3 -> "Follow uniquement"
             else -> "Shorts rapide"
         }
         val aiTag = if (cfg.enableVisionAi) " [IA Vision]" else ""
@@ -612,9 +622,12 @@ class AfreeBotService : AccessibilityService() {
     private fun runSingleStep() {
         if (!BotTelemetry.botRunning) return
         val cfg = BotConfig.load(this)
+        activeBotMode = cfg.botMode
 
-        if (cfg.sessionLimit > 0 && BotTelemetry.likesCount.get() >= cfg.sessionLimit) {
-            stopTask("Limite de ${cfg.sessionLimit} likes atteinte")
+        val activeLimitCounter = if (cfg.botMode == 3) BotTelemetry.followsCount.get() else BotTelemetry.likesCount.get()
+        if (cfg.sessionLimit > 0 && activeLimitCounter >= cfg.sessionLimit) {
+            val unit = if (cfg.botMode == 3) "follows" else "likes"
+            stopTask("Limite de ${cfg.sessionLimit} $unit atteinte")
             return
         }
 
@@ -1191,8 +1204,8 @@ class AfreeBotService : AccessibilityService() {
             else -> accHeartPos
         }
 
-        // En mode IA Vision autonome, attendre que l'IA localise vraiment le cœur au lieu de cliquer à l'aveugle
-        if (cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && ai != null && validatedHeartPos == null) {
+        // En mode IA Vision autonome, attendre que l'IA localise vraiment le cœur au lieu de cliquer à l'aveugle (inutile en mode Follow uniquement)
+        if (cfg.botMode != 3 && cfg.enableVisionAi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && ai != null && validatedHeartPos == null) {
             if (unknownScreenRetries < 3) {
                 unknownScreenRetries++
                 BotTelemetry.statusText = "IA cherche le cœur..."
@@ -1215,7 +1228,7 @@ class AfreeBotService : AccessibilityService() {
 
         val finishShortAndNext = {
             if (!abortIfOutsideAfree(cfg)) {
-                if (cfg.botMode == 1) {
+                if (cfg.botMode == 1 || cfg.botMode == 3) {
                     val authorFp = ai?.shortAuthorFingerprint
                     val sameAuthorByText = currentHandle != null && visitedProfiles.contains(currentHandle)
                     // Uniquement si aucun @pseudo texte n'est lisible, vérifier si c'est EXACTEMENT le même écran immédiat (anti-scroll raté)
@@ -1257,6 +1270,12 @@ class AfreeBotService : AccessibilityService() {
                     }
                 }
             }
+        }
+
+        // Mode 3 = Bot Follow uniquement : ouvrir directement le profil sans jamais liker le Short
+        if (cfg.botMode == 3) {
+            finishShortAndNext()
+            return
         }
 
         likeWithVerification(
@@ -1325,6 +1344,11 @@ class AfreeBotService : AccessibilityService() {
         }
         profileOpenTapRetried = false
         profileWaitRetries = 0
+
+        if (cfg.botMode == 3) {
+            stepFollowProfile(cfg, root, ai, w, h, dp)
+            return
+        }
 
         if (isProfileEmpty(root, ai, w, h, dp)) {
             BotTelemetry.log("Profil vide (0 vidéo) → sortie rapide")
@@ -1708,6 +1732,203 @@ class AfreeBotService : AccessibilityService() {
                 }, 580L)
             }
         )
+    }
+
+    private fun findProfileFollowStateByAccessibility(
+        root: AccessibilityNodeInfo?,
+        w: Int,
+        h: Int,
+        dp: DeviceProfile
+    ): Pair<FollowButtonState, Pair<Float, Float>?> {
+        if (root == null) return Pair(FollowButtonState.UNKNOWN, null)
+        val rect = Rect()
+        val minW = (if (dp.isFloatingWindow) 26f else 44f * dp.density).toInt().coerceAtLeast(20)
+        val minH = (if (dp.isFloatingWindow) 14f else 22f * dp.density).toInt().coerceAtLeast(12)
+        var canFollowPos: Pair<Float, Float>? = null
+        var alreadyFollowPos: Pair<Float, Float>? = null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val n = queue.removeFirst()
+            nodeBoundsLocal(n, rect)
+            if (rect.width() in minW..(w * 0.62f).toInt() &&
+                rect.height() in minH..(h * 0.16f).toInt() &&
+                rect.centerY() in (h * 0.16f).toInt()..(h * 0.50f).toInt() &&
+                rect.centerX() in (w * 0.05f).toInt()..(w * 0.78f).toInt()
+            ) {
+                val low = nodeTextAll(n).lowercase().trim()
+                if (low.isNotEmpty() && low.length <= 28 &&
+                    !low.contains("bloquer") && !low.contains("block") &&
+                    !low.contains("message") && !low.contains("abonnés") &&
+                    !low.contains("abonnements") && !low.contains("followers")
+                ) {
+                    val isAlready = low == "suivi" || low == "suivie" || low == "suivis" ||
+                        low == "following" || low == "abonné" || low == "abonnée" ||
+                        low == "abonné(e)" || low == "subscribed" || low == "se désabonner" ||
+                        low == "unfollow" || low == "demande envoyée" || low == "requested" ||
+                        ((low == "suivre" || low == "follow" || low == "s'abonner") && (n.isSelected || n.isChecked))
+                    if (isAlready && alreadyFollowPos == null) {
+                        alreadyFollowPos = Pair(rect.centerX().toFloat(), rect.centerY().toFloat())
+                    } else if (!isAlready) {
+                        val isFollowBtn = low == "suivre" || low == "follow" || low == "s'abonner" ||
+                            low == "follow back" || low == "suivre en retour" ||
+                            ((low.startsWith("suivre ") || low.startsWith("follow ")) && !low.contains("abonn"))
+                        if (isFollowBtn && canFollowPos == null) {
+                            canFollowPos = Pair(rect.centerX().toFloat(), rect.centerY().toFloat())
+                        }
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+        }
+        return when {
+            alreadyFollowPos != null -> Pair(FollowButtonState.ALREADY_FOLLOWING, alreadyFollowPos)
+            canFollowPos != null -> Pair(FollowButtonState.CAN_FOLLOW, canFollowPos)
+            else -> Pair(FollowButtonState.UNKNOWN, null)
+        }
+    }
+
+    private fun confirmFollowAndExit(
+        cfg: BotConfig,
+        dp: DeviceProfile,
+        w: Int,
+        h: Int,
+        followX: Float,
+        followY: Float,
+        attempt: Int = 1,
+        recheckDone: Boolean = false,
+        throttleRetries: Int = 0
+    ) {
+        if (abortIfOutsideAfree(cfg)) return
+        val curRoot = currentAfreeRoot(cfg)
+        val popupOk = findDialogOkByAccessibility(curRoot, w, h, dp)
+        if (popupOk != null) {
+            handleErrorPopupOk(popupOk) {
+                if (!abortIfOutsideAfree(cfg)) exitProfileToShorts(cfg, w, h, dp)
+            }
+            return
+        }
+        if (isMessageScreenVisible(curRoot, h)) {
+            performSafeBack(cfg)
+            handler.postDelayed({
+                if (!abortIfOutsideAfree(cfg)) exitProfileToShorts(cfg, w, h, dp)
+            }, 340L)
+            return
+        }
+
+        val accCheck = findProfileFollowStateByAccessibility(curRoot, w, h, dp)
+        if (accCheck.first == FollowButtonState.ALREADY_FOLLOWING) {
+            popupErrorTimestampsMs.clear()
+            val f = BotTelemetry.followsCount.incrementAndGet()
+            BotTelemetry.statusText = "Suivi ✓ (#$f)"
+            BotTelemetry.log("Profil suivi ✓ (#$f)")
+            updateOverlayUi()
+            exitProfileToShorts(cfg, w, h, dp)
+            return
+        }
+
+        val rX = (28f * dp.density).toInt().coerceIn(20, 96)
+        val rY = (14f * dp.density).toInt().coerceIn(10, 48)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !screenshotSecureBlocked) {
+            checkHeartOrWhiteHeader(followX.toInt(), followY.toInt(), 1, 1, rX, rY) { stillOrange, _, captured ->
+                if (abortIfOutsideAfree(cfg)) return@checkHeartOrWhiteHeader
+                val rNow = currentAfreeRoot(cfg)
+                val pOk = findDialogOkByAccessibility(rNow, w, h, dp)
+                if (pOk != null) {
+                    handleErrorPopupOk(pOk) {
+                        if (!abortIfOutsideAfree(cfg)) exitProfileToShorts(cfg, w, h, dp)
+                    }
+                    return@checkHeartOrWhiteHeader
+                }
+                val freshAcc = findProfileFollowStateByAccessibility(rNow, w, h, dp)
+                if (freshAcc.first == FollowButtonState.ALREADY_FOLLOWING || (captured && !stillOrange)) {
+                    popupErrorTimestampsMs.clear()
+                    val f = BotTelemetry.followsCount.incrementAndGet()
+                    BotTelemetry.statusText = "Suivi ✓ (#$f)"
+                    BotTelemetry.log("Profil suivi ✓ (#$f)")
+                    updateOverlayUi()
+                    exitProfileToShorts(cfg, w, h, dp)
+                } else if (!captured && !screenshotSecureBlocked && throttleRetries < 2) {
+                    handler.postDelayed({
+                        confirmFollowAndExit(cfg, dp, w, h, followX, followY, attempt, recheckDone, throttleRetries + 1)
+                    }, 300L)
+                } else if (!recheckDone) {
+                    handler.postDelayed({
+                        confirmFollowAndExit(cfg, dp, w, h, followX, followY, attempt, true, 0)
+                    }, 280L)
+                } else if (attempt < 2 && (captured || screenshotSecureBlocked)) {
+                    BotTelemetry.log("Bouton Suivre encore actif → 2e appui")
+                    BotTelemetry.statusText = "Re-appui Suivre (2/2)..."
+                    updateOverlayUi()
+                    performAiTap(followX, followY, 6f, 3f) {
+                        handler.postDelayed({
+                            confirmFollowAndExit(cfg, dp, w, h, followX, followY, attempt + 1, false, 0)
+                        }, 360L)
+                    }
+                } else {
+                    BotTelemetry.log("Suivi incertain → profil suivant")
+                    exitProfileToShorts(cfg, w, h, dp)
+                }
+            }
+        } else {
+            val f = BotTelemetry.followsCount.incrementAndGet()
+            BotTelemetry.statusText = "Suivi (#$f)"
+            updateOverlayUi()
+            exitProfileToShorts(cfg, w, h, dp)
+        }
+    }
+
+    private fun stepFollowProfile(
+        cfg: BotConfig,
+        root: AccessibilityNodeInfo?,
+        ai: AiScreenAnalysis?,
+        w: Int,
+        h: Int,
+        dp: DeviceProfile
+    ) {
+        val accState = findProfileFollowStateByAccessibility(root, w, h, dp)
+        when (accState.first) {
+            FollowButtonState.ALREADY_FOLLOWING -> {
+                BotTelemetry.skippedAlreadyLiked.incrementAndGet()
+                BotTelemetry.statusText = "Profil déjà suivi → suivant"
+                BotTelemetry.log("Déjà suivi → retour")
+                updateOverlayUi()
+                exitProfileToShorts(cfg, w, h, dp)
+                return
+            }
+            FollowButtonState.CAN_FOLLOW -> {
+                val target = accState.second ?: ai?.profileFollowPos ?: Pair(w * 0.38f, h * 0.30f)
+                BotTelemetry.statusText = "Clic Suivre..."
+                updateOverlayUi()
+                performAiTap(target.first, target.second, 8f, 4f) {
+                    handler.postDelayed({
+                        confirmFollowAndExit(cfg, dp, w, h, target.first, target.second, 1, false, 0)
+                    }, 320L)
+                }
+                return
+            }
+            FollowButtonState.UNKNOWN -> {
+                val visualFollow = ai?.profileFollowPos
+                if (visualFollow != null) {
+                    BotTelemetry.statusText = "IA → Clic Suivre..."
+                    updateOverlayUi()
+                    performAiTap(visualFollow.first, visualFollow.second, 8f, 4f) {
+                        handler.postDelayed({
+                            confirmFollowAndExit(cfg, dp, w, h, visualFollow.first, visualFollow.second, 1, false, 0)
+                        }, 320L)
+                    }
+                } else if (ai != null && !screenshotSecureBlocked) {
+                    BotTelemetry.skippedAlreadyLiked.incrementAndGet()
+                    BotTelemetry.statusText = "Déjà suivi (bouton gris) → suivant"
+                    BotTelemetry.log("Déjà suivi (visuel) → retour")
+                    updateOverlayUi()
+                    exitProfileToShorts(cfg, w, h, dp)
+                } else {
+                    BotTelemetry.log("Bouton Suivre introuvable → retour")
+                    exitProfileToShorts(cfg, w, h, dp)
+                }
+            }
+        }
     }
 
     private fun exitProfileToShorts(cfg: BotConfig, w: Int, h: Int, dp: DeviceProfile) {
@@ -3097,8 +3318,13 @@ class AfreeBotService : AccessibilityService() {
                 else -> ""
             }
             val activeTimeStr = BotTelemetry.formatActiveDuration()
+            val metricDisplay = if (activeBotMode == 3) {
+                "${BotTelemetry.followsCount.get()}➕ ${BotTelemetry.skippedAlreadyLiked.get()}⏭"
+            } else {
+                "${BotTelemetry.likesCount.get()}❤️ ${BotTelemetry.skippedAlreadyLiked.get()}⏭"
+            }
             overlayLabel?.text =
-                "$activeTimeStr · ${BotTelemetry.likesCount.get()}❤️ ${BotTelemetry.skippedAlreadyLiked.get()}⏭ $vpnTag$stateTag"
+                "$activeTimeStr · $metricDisplay $vpnTag$stateTag"
             when {
                 BotTelemetry.botRunning -> {
                     overlayBtn?.text = "STOP"

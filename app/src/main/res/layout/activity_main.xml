@@ -372,7 +372,7 @@
                         android:layout_marginTop="2dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:text="v1.9.6 · Accès libre (IA Vision)"
+                        android:text="v1.9.7 · Accès libre (IA Vision)"
                         android:textColor="#94A3B8"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -513,6 +513,7 @@
                             android:textStyle="bold" />
 
                         <TextView
+                            android:id="@+id/tvLikesLabel"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:gravity="center"
@@ -544,6 +545,7 @@
                             android:textStyle="bold" />
 
                         <TextView
+                            android:id="@+id/tvSkippedLabel"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:gravity="center"
@@ -743,6 +745,13 @@
                 android:layout_height="wrap_content"
                 android:text="3. Onglet Vidéos (précis, anti-profil, zéro saut)"
                 android:textColor="#F4F4F5" />
+
+            <RadioButton
+                android:id="@+id/rbModeFollowOnly"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="4. Bot Follow uniquement (Shorts → Profil → Suivre → Retour, sans like)"
+                android:textColor="#34D399" />
         </RadioGroup>
 
         <!-- General Settings -->

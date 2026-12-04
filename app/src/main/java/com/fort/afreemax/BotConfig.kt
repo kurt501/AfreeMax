@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicInteger
 data class BotConfig(
     val targetPackage: String = "com.arround.afree",
     val blockedDomainsRaw: String = "afree-cloud.cfd",
-    val botMode: Int = 1, // 0=Shorts rapide, 1=Shorts+Profil, 2=Onglet Vidéos
+    val botMode: Int = 1, // 0=Shorts rapide, 1=Shorts+Profil, 2=Onglet Vidéos, 3=Follow uniquement
     val blockMediaWithVpn: Boolean = true,
     val skipAlreadyLiked: Boolean = true,
     val autoTapShorts: Boolean = true,
@@ -83,7 +83,7 @@ data class BotConfig(
             return BotConfig(
                 targetPackage = p.getString("targetPackage", "com.arround.afree") ?: "com.arround.afree",
                 blockedDomainsRaw = p.getString("blockedDomainsRaw", "afree-cloud.cfd") ?: "afree-cloud.cfd",
-                botMode = p.getInt("botMode", 1).coerceIn(0, 2),
+                botMode = p.getInt("botMode", 1).coerceIn(0, 3),
                 blockMediaWithVpn = p.getBoolean("blockMediaWithVpn", true),
                 skipAlreadyLiked = p.getBoolean("skipAlreadyLiked", true),
                 autoTapShorts = p.getBoolean("autoTapShorts", true),
@@ -180,6 +180,7 @@ object BotTelemetry {
     @Volatile var botAutoPaused: Boolean = false
     @Volatile var vpnRunning: Boolean = false
     val likesCount = AtomicInteger(0)
+    val followsCount = AtomicInteger(0)
     val skippedAlreadyLiked = AtomicInteger(0)
     val profilesVisited = AtomicInteger(0)
     val blockedDnsCount = AtomicInteger(0)

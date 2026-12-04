@@ -37,6 +37,7 @@ data class AiScreenAnalysis(
     val topCardFingerprint: IntArray?,
     val profileTiles: List<Pair<Float, Float>>,
     val profileGridFingerprint: IntArray?,
+    val profileFollowPos: Pair<Float, Float>?,
     val popupOkPos: Pair<Float, Float>?,
     val shortTag: String,
     val confidenceNote: String
@@ -224,21 +225,51 @@ object VisionAiEngine {
             false
         }
 
-        // 4. Vérifier si on est sur un Profil (bouton Suivre orange centré ou bouton rouge Bloquer)
+        // 4. Vérifier si on est sur un Profil (bouton Suivre orange centré/gauche ou bouton rouge Bloquer)
         var profileFollowHits = 0
         var profileBlockRedHits = 0
+        var followSumX = 0L
+        var followSumY = 0L
+        var followMinX = Int.MAX_VALUE
+        var followMaxX = Int.MIN_VALUE
+        var followMinY = Int.MAX_VALUE
+        var followMaxY = Int.MIN_VALUE
         if (!hasBottomNav && topWhite > 0.55f) {
-            var y = (h * 0.24f).toInt()
-            while (y <= (h * 0.36f).toInt()) {
-                var x = (w * 0.34f).toInt()
-                while (x <= (w * 0.68f).toInt()) {
+            var y = (h * 0.21f).toInt()
+            while (y <= (h * 0.42f).toInt()) {
+                var x = (w * 0.14f).toInt()
+                while (x <= (w * 0.64f).toInt()) {
                     val px = bmp.getPixel(x, y)
-                    if (x < w * 0.52f && isAfreeOrange(px)) profileFollowHits++
+                    if (x < w * 0.56f && isAfreeOrange(px)) {
+                        profileFollowHits++
+                        followSumX += x
+                        followSumY += y
+                        if (x < followMinX) followMinX = x
+                        if (x > followMaxX) followMaxX = x
+                        if (y < followMinY) followMinY = y
+                        if (y > followMaxY) followMaxY = y
+                    }
                     if (x > w * 0.45f && isRedOutline(px)) profileBlockRedHits++
                     x += step * 2
                 }
                 y += step * 2
             }
+        }
+        val minFollowSpanW = (18f * dp.density).toInt().coerceAtLeast(12)
+        val minFollowSpanH = (8f * dp.density).toInt().coerceAtLeast(6)
+        val followMinHits = if (dp.isFloatingWindow) 6 else 12
+        val profileFollowPos: Pair<Float, Float>? = if (
+            !hasBottomNav && topWhite > 0.55f &&
+            profileFollowHits >= followMinHits &&
+            (followMaxX - followMinX) >= minFollowSpanW &&
+            (followMaxY - followMinY) >= minFollowSpanH
+        ) {
+            Pair(
+                (followSumX.toFloat() / profileFollowHits.toFloat()).coerceIn(w * 0.18f, w * 0.56f),
+                (followSumY.toFloat() / profileFollowHits.toFloat()).coerceIn(h * 0.21f, h * 0.42f)
+            )
+        } else {
+            null
         }
 
         // 5. Détecter les cartes du mur Vidéos + les boutons Play circulaires (▷)
@@ -377,6 +408,7 @@ object VisionAiEngine {
             topCardFingerprint = topCardFp,
             profileTiles = profileTiles,
             profileGridFingerprint = profileGridFp,
+            profileFollowPos = profileFollowPos,
             popupOkPos = popupOkPos,
             shortTag = finalTag,
             confidenceNote = finalNote
